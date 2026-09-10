@@ -11,7 +11,7 @@ export function ResultTable({ headers, rows }: { headers: string[]; rows: Row[] 
             {headers.map((h) => (
               <th
                 key={h}
-                className="label-mono border-b border-l border-border px-3 py-2 whitespace-nowrap"
+                className="border-b border-l border-border px-3 py-2 font-mono text-xs font-medium whitespace-nowrap text-primary"
               >
                 {h}
               </th>

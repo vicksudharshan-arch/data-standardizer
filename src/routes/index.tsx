@@ -60,7 +60,7 @@ function Index() {
   const mappings = useMemo<HeaderMapping[]>(() => {
     return buildMappings(sourceHeaders, keywords).map((m) =>
       m.source in overrides
-        ? { ...m, standard: overrides[m.source], confidence: 1, method: "manual" }
+        ? { ...m, standard: overrides[m.source] ?? null, confidence: 1, method: "manual" as const }
         : m,
     );
   }, [sourceHeaders, keywords, overrides]);
@@ -89,12 +89,15 @@ function Index() {
       try {
         const book = XLSX.read(await file.arrayBuffer(), { type: "array" });
         for (const name of book.SheetNames) {
-          const raw = XLSX.utils.sheet_to_json<Record<string, unknown>>(book.Sheets[name], {
+          const sheet = book.Sheets[name];
+          if (!sheet) continue;
+          const raw = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, {
             defval: "",
             raw: false,
           });
-          if (!raw.length) continue;
-          const headers = Object.keys(raw[0]).filter((h) => h.trim() !== "");
+          const firstRow = raw[0];
+          if (!firstRow) continue;
+          const headers = Object.keys(firstRow).filter((h) => h.trim() !== "");
           next.push({
             id: `xl-${name}-${Math.random().toString(36).slice(2, 8)}`,
             origin: "spreadsheet",

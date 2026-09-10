@@ -54,22 +54,22 @@ const compact = (value: string) => normalize(value).replace(/\s+/g, "");
 
 function levenshtein(a: string, b: string) {
   if (a === b) return 0;
-  const prev = new Array<number>(b.length + 1);
+  const prev: number[] = new Array<number>(b.length + 1).fill(0);
   for (let j = 0; j <= b.length; j++) prev[j] = j;
   for (let i = 1; i <= a.length; i++) {
-    let last = prev[0];
+    let last = prev[0] ?? 0;
     prev[0] = i;
     for (let j = 1; j <= b.length; j++) {
-      const tmp = prev[j];
+      const tmp = prev[j] ?? 0;
       prev[j] = Math.min(
-        prev[j] + 1,
-        prev[j - 1] + 1,
+        (prev[j] ?? 0) + 1,
+        (prev[j - 1] ?? 0) + 1,
         last + (a[i - 1] === b[j - 1] ? 0 : 1),
       );
       last = tmp;
     }
   }
-  return prev[b.length];
+  return prev[b.length] ?? 0;
 }
 
 const similarity = (a: string, b: string) => {
@@ -176,13 +176,13 @@ export function parseSqlDump(sql: string): Dataset[] {
   const createRe = /create\s+table\s+(?:if\s+not\s+exists\s+)?([`"[\]\w.]+)\s*\(([\s\S]*?)\)\s*(?:engine|default|;)/gi;
   let cm: RegExpExecArray | null;
   while ((cm = createRe.exec(clean))) {
-    const table = stripIdent(cm[1]);
+    const table = stripIdent(cm[1] ?? "");
     const cols: string[] = [];
-    for (const line of splitTopLevel(cm[2])) {
+    for (const line of splitTopLevel(cm[2] ?? "")) {
       const t = line.trim();
       if (!t || /^(primary|unique|key|constraint|foreign|index)\b/i.test(t)) continue;
       const name = t.match(/^([`"[]?[\w ]+[`"\]]?)/);
-      if (name) cols.push(stripIdent(name[1]));
+      if (name?.[1]) cols.push(stripIdent(name[1]));
     }
     if (cols.length) createColumns.set(table.toLowerCase(), cols);
   }
@@ -192,16 +192,17 @@ export function parseSqlDump(sql: string): Dataset[] {
     /insert\s+(?:ignore\s+|or\s+\w+\s+)?into\s+([`"[\]\w.]+)\s*(\(([^)]*)\))?\s*values\s*([\s\S]*?);/gi;
   let im: RegExpExecArray | null;
   while ((im = insertRe.exec(clean))) {
-    const table = stripIdent(im[1]);
+    const table = stripIdent(im[1] ?? "");
     const declared = im[3]
       ? im[3].split(",").map((c) => stripIdent(c.trim())).filter(Boolean)
       : createColumns.get(table.toLowerCase()) ?? [];
-    const tuples = parseTuples(im[4]);
+    const tuples = parseTuples(im[4] ?? "");
     if (!tuples.length) continue;
+    const first = tuples[0] ?? [];
     const headers =
-      declared.length >= tuples[0].length
+      declared.length >= first.length
         ? declared
-        : tuples[0].map((_, i) => declared[i] ?? `column_${i + 1}`);
+        : first.map((_, i) => declared[i] ?? `column_${i + 1}`);
 
     const existing = datasets.get(table) ?? {
       id: `sql-${table}-${Math.random().toString(36).slice(2, 8)}`,

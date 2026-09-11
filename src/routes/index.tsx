@@ -54,6 +54,11 @@ function Index() {
   const [dropUnmapped, setDropUnmapped] = useState(false);
   const [dedupe, setDedupe] = useState(true);
   const [built, setBuilt] = useState<{ headers: string[]; rows: Row[] } | null>(null);
+  const [aiRows, setAiRows] = useState<ReviewRow[]>([]);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
+  const runSuggest = useServerFn(suggestMappings);
+
 
   const sourceHeaders = useMemo(() => {
     const all: string[] = [];

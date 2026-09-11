@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { Download, Layers, ShieldCheck, Table2 } from "lucide-react";
+import { useServerFn } from "@tanstack/react-start";
+import { Download, Layers, Loader2, ShieldCheck, Sparkles, Table2 } from "lucide-react";
 import * as XLSX from "xlsx";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -9,6 +10,8 @@ import { Label } from "@/components/ui/label";
 import { ImportBar } from "@/components/standardizer/ImportBar";
 import { KeywordEditor, MappingPanel } from "@/components/standardizer/MappingPanel";
 import { ResultTable } from "@/components/standardizer/ResultTable";
+import { AiReviewDialog, type ReviewRow } from "@/components/standardizer/AiReviewDialog";
+import { suggestMappings } from "@/lib/ai-standardize.functions";
 import {
   DEFAULT_KEYWORDS,
   buildMappings,
@@ -20,6 +23,7 @@ import {
   type KeywordRule,
   type Row,
 } from "@/lib/standardizer";
+
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -50,6 +54,11 @@ function Index() {
   const [dropUnmapped, setDropUnmapped] = useState(false);
   const [dedupe, setDedupe] = useState(true);
   const [built, setBuilt] = useState<{ headers: string[]; rows: Row[] } | null>(null);
+  const [aiRows, setAiRows] = useState<ReviewRow[]>([]);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
+  const runSuggest = useServerFn(suggestMappings);
+
 
   const sourceHeaders = useMemo(() => {
     const all: string[] = [];
@@ -129,6 +138,50 @@ function Index() {
     toast.success("Session wiped. No copy of that data remains.");
   };
 
+  const askAi = async () => {
+    if (!sourceHeaders.length) return;
+    setAiBusy(true);
+    try {
+      const { suggestions } = await runSuggest({
+        data: { headers: sourceHeaders, keywords: keywords.map((k) => k.standard) },
+      });
+      const rows: ReviewRow[] = suggestions
+        .map((s) => ({ ...s, current: mappingIndex[s.source]?.standard ?? null }))
+        .filter((s) => s.standard !== s.current);
+      if (!rows.length) {
+        toast.success("AI agrees with every current mapping.");
+        return;
+      }
+      setAiRows(rows);
+      setAiOpen(true);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "AI mapping failed.");
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const applyAi = (rows: ReviewRow[]) => {
+    setKeywords((prev) => {
+      const next = [...prev];
+      for (const r of rows) {
+        if (!next.some((k) => k.standard === r.standard)) {
+          next.push({ standard: r.standard, synonyms: [r.source] });
+        }
+      }
+      return next;
+    });
+    setOverrides((prev) => {
+      const next = { ...prev };
+      for (const r of rows) next[r.source] = r.standard;
+      return next;
+    });
+    setBuilt(null);
+    setAiOpen(false);
+    toast.success(`Applied ${rows.length} AI mapping${rows.length === 1 ? "" : "s"}.`);
+  };
+
+
   const build = () => {
     const result = standardizeAndMerge(datasets, mappingIndex, { dropUnmapped, dedupe });
     setBuilt(result);
@@ -193,6 +246,25 @@ function Index() {
             setBuilt(null);
           }}
         />
+
+        {sourceHeaders.length > 0 && (
+          <section className="panel flex flex-wrap items-center gap-3 p-5">
+            <div>
+              <h2 className="font-display text-lg font-semibold">AI conformity pass</h2>
+              <p className="text-sm text-muted-foreground">
+                Sends only the column wording — never row data — and proposes a standard keyword
+                for each. You confirm every change.
+              </p>
+            </div>
+            <Button className="ml-auto" onClick={askAi} disabled={aiBusy}>
+              {aiBusy ? <Loader2 className="animate-spin" /> : <Sparkles />}
+              {aiBusy ? "Analysing…" : "AI standardize columns"}
+            </Button>
+          </section>
+        )}
+
+        <AiReviewDialog open={aiOpen} onOpenChange={setAiOpen} rows={aiRows} onConfirm={applyAi} />
+
 
         <MappingPanel
           mappings={mappings}

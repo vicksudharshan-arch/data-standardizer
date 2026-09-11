@@ -247,6 +247,25 @@ function Index() {
           }}
         />
 
+        {sourceHeaders.length > 0 && (
+          <section className="panel flex flex-wrap items-center gap-3 p-5">
+            <div>
+              <h2 className="font-display text-lg font-semibold">AI conformity pass</h2>
+              <p className="text-sm text-muted-foreground">
+                Sends only the column wording — never row data — and proposes a standard keyword
+                for each. You confirm every change.
+              </p>
+            </div>
+            <Button className="ml-auto" onClick={askAi} disabled={aiBusy}>
+              {aiBusy ? <Loader2 className="animate-spin" /> : <Sparkles />}
+              {aiBusy ? "Analysing…" : "AI standardize columns"}
+            </Button>
+          </section>
+        )}
+
+        <AiReviewDialog open={aiOpen} onOpenChange={setAiOpen} rows={aiRows} onConfirm={applyAi} />
+
+
         <MappingPanel
           mappings={mappings}
           keywords={keywords}

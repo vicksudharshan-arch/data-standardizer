@@ -141,6 +141,6 @@ export function KeywordEditor({
           </li>
         ))}
       </ul>
-    </section>
+    </div>
   );
 }

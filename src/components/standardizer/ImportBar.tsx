@@ -126,6 +126,6 @@ export function ImportBar({ datasets, onSpreadsheet, onSql, onRemove, onPurge }:
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </section>
+    </div>
   );
 }

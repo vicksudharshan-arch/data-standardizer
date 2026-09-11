@@ -27,7 +27,7 @@ export function ImportBar({ datasets, onSpreadsheet, onSql, onRemove, onPurge }:
   const [pasted, setPasted] = useState("");
 
   return (
-    <section className="panel p-5">
+    <div>
       <div className="flex flex-wrap items-center gap-3">
         <Button onClick={() => xlsxInput.current?.click()}>
           <FileSpreadsheet /> Import spreadsheet

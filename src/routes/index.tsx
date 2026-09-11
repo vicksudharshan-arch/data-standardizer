@@ -138,6 +138,50 @@ function Index() {
     toast.success("Session wiped. No copy of that data remains.");
   };
 
+  const askAi = async () => {
+    if (!sourceHeaders.length) return;
+    setAiBusy(true);
+    try {
+      const { suggestions } = await runSuggest({
+        data: { headers: sourceHeaders, keywords: keywords.map((k) => k.standard) },
+      });
+      const rows: ReviewRow[] = suggestions
+        .map((s) => ({ ...s, current: mappingIndex[s.source]?.standard ?? null }))
+        .filter((s) => s.standard !== s.current);
+      if (!rows.length) {
+        toast.success("AI agrees with every current mapping.");
+        return;
+      }
+      setAiRows(rows);
+      setAiOpen(true);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "AI mapping failed.");
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const applyAi = (rows: ReviewRow[]) => {
+    setKeywords((prev) => {
+      const next = [...prev];
+      for (const r of rows) {
+        if (!next.some((k) => k.standard === r.standard)) {
+          next.push({ standard: r.standard, synonyms: [r.source] });
+        }
+      }
+      return next;
+    });
+    setOverrides((prev) => {
+      const next = { ...prev };
+      for (const r of rows) next[r.source] = r.standard;
+      return next;
+    });
+    setBuilt(null);
+    setAiOpen(false);
+    toast.success(`Applied ${rows.length} AI mapping${rows.length === 1 ? "" : "s"}.`);
+  };
+
+
   const build = () => {
     const result = standardizeAndMerge(datasets, mappingIndex, { dropUnmapped, dedupe });
     setBuilt(result);

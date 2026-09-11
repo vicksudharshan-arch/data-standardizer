@@ -99,8 +99,8 @@ export function KeywordEditor({
   };
 
   return (
-    <section className="panel p-5">
-      <h2 className="font-display text-lg font-semibold">Standard keywords</h2>
+    <div>
+      <h3 className="font-display text-base font-semibold">Standard keywords</h3>
       <p className="mt-1 text-sm text-muted-foreground">
         The vocabulary every import is snapped to. Add your own with comma-separated
         alternatives.
@@ -141,6 +141,6 @@ export function KeywordEditor({
           </li>
         ))}
       </ul>
-    </section>
+    </div>
   );
 }

@@ -221,47 +221,57 @@ function Index() {
       </header>
 
       <div className="mt-6 space-y-6">
-        <ImportBar
-          datasets={datasets}
-          onSpreadsheet={handleSpreadsheet}
-          onSql={handleSql}
-          onRemove={(id) => {
-            setDatasets((prev) => prev.filter((d) => d.id !== id));
-            setBuilt(null);
-          }}
-          onPurge={purge}
-        />
+        <section className="panel p-5">
+          <h2 className="font-display text-lg font-semibold">Manual keyword conversion</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Import your sources, then snap loose column wording to the standard keywords below.
+          </p>
+          <div className="mt-4 space-y-4">
+            <ImportBar
+              datasets={datasets}
+              onSpreadsheet={handleSpreadsheet}
+              onSql={handleSql}
+              onRemove={(id) => {
+                setDatasets((prev) => prev.filter((d) => d.id !== id));
+                setBuilt(null);
+              }}
+              onPurge={purge}
+            />
+            <KeywordEditor
+              keywords={keywords}
+              onAdd={(rule) => {
+                setKeywords((prev) => [...prev.filter((k) => k.standard !== rule.standard), rule]);
+                setBuilt(null);
+              }}
+              onRemove={(standard) => {
+                setKeywords((prev) => prev.filter((k) => k.standard !== standard));
+                setOverrides((prev) =>
+                  Object.fromEntries(Object.entries(prev).filter(([, v]) => v !== standard)),
+                );
+                setBuilt(null);
+              }}
+            />
+          </div>
+        </section>
 
-        <KeywordEditor
-          keywords={keywords}
-          onAdd={(rule) => {
-            setKeywords((prev) => [...prev.filter((k) => k.standard !== rule.standard), rule]);
-            setBuilt(null);
-          }}
-          onRemove={(standard) => {
-            setKeywords((prev) => prev.filter((k) => k.standard !== standard));
-            setOverrides((prev) =>
-              Object.fromEntries(Object.entries(prev).filter(([, v]) => v !== standard)),
-            );
-            setBuilt(null);
-          }}
-        />
-
-        {sourceHeaders.length > 0 && (
-          <section className="panel flex flex-wrap items-center gap-3 p-5">
-            <div>
-              <h2 className="font-display text-lg font-semibold">AI conformity pass</h2>
-              <p className="text-sm text-muted-foreground">
-                Sends only the column wording — never row data — and proposes a standard keyword
-                for each. You confirm every change.
-              </p>
-            </div>
-            <Button className="ml-auto" onClick={askAi} disabled={aiBusy}>
-              {aiBusy ? <Loader2 className="animate-spin" /> : <Sparkles />}
-              {aiBusy ? "Analysing…" : "AI standardize columns"}
-            </Button>
-          </section>
-        )}
+        <section className="panel flex flex-wrap items-center gap-3 p-5">
+          <div>
+            <h2 className="font-display text-lg font-semibold">AI conformity pass</h2>
+            <p className="text-sm text-muted-foreground">
+              Sends only the column wording — never row data — and proposes a standard keyword for
+              each. You confirm every change.
+              {sourceHeaders.length === 0 && " Import a source first to enable it."}
+            </p>
+          </div>
+          <Button
+            className="ml-auto"
+            onClick={askAi}
+            disabled={aiBusy || sourceHeaders.length === 0}
+          >
+            {aiBusy ? <Loader2 className="animate-spin" /> : <Sparkles />}
+            {aiBusy ? "Analysing…" : "AI standardize columns"}
+          </Button>
+        </section>
 
         <AiReviewDialog open={aiOpen} onOpenChange={setAiOpen} rows={aiRows} onConfirm={applyAi} />
 

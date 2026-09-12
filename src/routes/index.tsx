@@ -1,7 +1,15 @@
 import { useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { Download, Layers, Loader2, ShieldCheck, Sparkles, Table2 } from "lucide-react";
+import {
+  Download,
+  Keyboard,
+  Layers,
+  Loader2,
+  ShieldCheck,
+  Sparkles,
+  Table2,
+} from "lucide-react";
 import * as XLSX from "xlsx";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";

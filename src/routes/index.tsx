@@ -1,7 +1,15 @@
 import { useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { Download, Layers, Loader2, ShieldCheck, Sparkles, Table2 } from "lucide-react";
+import {
+  Download,
+  Keyboard,
+  Layers,
+  Loader2,
+  ShieldCheck,
+  Sparkles,
+  Table2,
+} from "lucide-react";
 import * as XLSX from "xlsx";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -47,7 +55,10 @@ export const Route = createFileRoute("/")({
   component: Index,
 });
 
+type Mode = "manual" | "ai";
+
 function Index() {
+  const [mode, setMode] = useState<Mode>("manual");
   const [datasets, setDatasets] = useState<Dataset[]>([]);
   const [keywords, setKeywords] = useState<KeywordRule[]>(DEFAULT_KEYWORDS);
   const [overrides, setOverrides] = useState<Record<string, string | null>>({});
@@ -221,57 +232,93 @@ function Index() {
       </header>
 
       <div className="mt-6 space-y-6">
-        <section className="panel p-5">
-          <h2 className="font-display text-lg font-semibold">Manual keyword conversion</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Import your sources, then snap loose column wording to the standard keywords below.
-          </p>
-          <div className="mt-4 space-y-4">
-            <ImportBar
-              datasets={datasets}
-              onSpreadsheet={handleSpreadsheet}
-              onSql={handleSql}
-              onRemove={(id) => {
-                setDatasets((prev) => prev.filter((d) => d.id !== id));
-                setBuilt(null);
-              }}
-              onPurge={purge}
-            />
-            <KeywordEditor
-              keywords={keywords}
-              onAdd={(rule) => {
-                setKeywords((prev) => [...prev.filter((k) => k.standard !== rule.standard), rule]);
-                setBuilt(null);
-              }}
-              onRemove={(standard) => {
-                setKeywords((prev) => prev.filter((k) => k.standard !== standard));
-                setOverrides((prev) =>
-                  Object.fromEntries(Object.entries(prev).filter(([, v]) => v !== standard)),
-                );
-                setBuilt(null);
-              }}
-            />
-          </div>
-        </section>
-
-        <section className="panel flex flex-wrap items-center gap-3 p-5">
-          <div>
-            <h2 className="font-display text-lg font-semibold">AI conformity pass</h2>
-            <p className="text-sm text-muted-foreground">
-              Sends only the column wording — never row data — and proposes a standard keyword for
-              each. You confirm every change.
-              {sourceHeaders.length === 0 && " Import a source first to enable it."}
-            </p>
-          </div>
-          <Button
-            className="ml-auto"
-            onClick={askAi}
-            disabled={aiBusy || sourceHeaders.length === 0}
+        <div className="panel flex gap-2 p-2">
+          <button
+            type="button"
+            onClick={() => setMode("manual")}
+            className={`flex flex-1 items-center justify-center gap-2 rounded-md px-4 py-2.5 font-display text-sm font-semibold transition-colors ${
+              mode === "manual"
+                ? "bg-primary text-primary-foreground"
+                : "text-muted-foreground hover:bg-surface-raised"
+            }`}
           >
-            {aiBusy ? <Loader2 className="animate-spin" /> : <Sparkles />}
-            {aiBusy ? "Analysing…" : "AI standardize columns"}
-          </Button>
-        </section>
+            <Keyboard className="size-4" /> Manual conversion
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode("ai")}
+            className={`flex flex-1 items-center justify-center gap-2 rounded-md px-4 py-2.5 font-display text-sm font-semibold transition-colors ${
+              mode === "ai"
+                ? "bg-primary text-primary-foreground"
+                : "text-muted-foreground hover:bg-surface-raised"
+            }`}
+          >
+            <Sparkles className="size-4" /> AI assisted conformity
+          </button>
+        </div>
+
+        {mode === "manual" ? (
+          <section className="panel p-5">
+            <h2 className="font-display text-lg font-semibold">Manual keyword conversion</h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Import your sources, then snap loose column wording to the standard keywords below.
+            </p>
+            <div className="mt-4 space-y-4">
+              <ImportBar
+                datasets={datasets}
+                onSpreadsheet={handleSpreadsheet}
+                onSql={handleSql}
+                onRemove={(id) => {
+                  setDatasets((prev) => prev.filter((d) => d.id !== id));
+                  setBuilt(null);
+                }}
+                onPurge={purge}
+              />
+              <KeywordEditor
+                keywords={keywords}
+                onAdd={(rule) => {
+                  setKeywords((prev) => [...prev.filter((k) => k.standard !== rule.standard), rule]);
+                  setBuilt(null);
+                }}
+                onRemove={(standard) => {
+                  setKeywords((prev) => prev.filter((k) => k.standard !== standard));
+                  setOverrides((prev) =>
+                    Object.fromEntries(Object.entries(prev).filter(([, v]) => v !== standard)),
+                  );
+                  setBuilt(null);
+                }}
+              />
+            </div>
+          </section>
+        ) : (
+          <section className="panel p-5">
+            <h2 className="font-display text-lg font-semibold">AI assisted data conformity</h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Import your sources, then let AI propose a standard keyword for every column. Only
+              column wording is sent — never row data — and you confirm every change.
+              {sourceHeaders.length === 0 && " Import a source first to enable the AI pass."}
+            </p>
+            <div className="mt-4 space-y-4">
+              <ImportBar
+                datasets={datasets}
+                onSpreadsheet={handleSpreadsheet}
+                onSql={handleSql}
+                onRemove={(id) => {
+                  setDatasets((prev) => prev.filter((d) => d.id !== id));
+                  setBuilt(null);
+                }}
+                onPurge={purge}
+              />
+              <Button
+                onClick={askAi}
+                disabled={aiBusy || sourceHeaders.length === 0}
+              >
+                {aiBusy ? <Loader2 className="animate-spin" /> : <Sparkles />}
+                {aiBusy ? "Analysing…" : "AI standardize columns"}
+              </Button>
+            </div>
+          </section>
+        )}
 
         <AiReviewDialog open={aiOpen} onOpenChange={setAiOpen} rows={aiRows} onConfirm={applyAi} />
 

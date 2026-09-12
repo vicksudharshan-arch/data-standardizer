@@ -262,6 +262,7 @@ function Index() {
             <h2 className="font-display text-lg font-semibold">Manual keyword conversion</h2>
             <p className="mt-1 text-sm text-muted-foreground">
               Import your sources, then snap loose column wording to the standard keywords below.
+              {datasets.length === 0 && " Import or paste a source first to enable apply."}
             </p>
             <div className="mt-4 space-y-4">
               <ImportBar
@@ -288,6 +289,9 @@ function Index() {
                   setBuilt(null);
                 }}
               />
+              <Button onClick={build} disabled={datasets.length === 0}>
+                <Table2 /> Apply manual standardization
+              </Button>
             </div>
           </section>
         ) : (

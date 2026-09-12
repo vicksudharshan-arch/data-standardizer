@@ -55,7 +55,10 @@ export const Route = createFileRoute("/")({
   component: Index,
 });
 
+type Mode = "manual" | "ai";
+
 function Index() {
+  const [mode, setMode] = useState<Mode>("manual");
   const [datasets, setDatasets] = useState<Dataset[]>([]);
   const [keywords, setKeywords] = useState<KeywordRule[]>(DEFAULT_KEYWORDS);
   const [overrides, setOverrides] = useState<Record<string, string | null>>({});

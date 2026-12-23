@@ -20,6 +20,9 @@ import { KeywordEditor, MappingPanel } from "@/components/standardizer/MappingPa
 import { ResultTable } from "@/components/standardizer/ResultTable";
 import { AiReviewDialog, type ReviewRow } from "@/components/standardizer/AiReviewDialog";
 import { suggestMappings } from "@/lib/ai-standardize.functions";
+import { parseJsonText } from "@/lib/importers";
+import { GENERIC_PRESET, presetKeywords, presetLabel } from "@/lib/presets";
+import { trySampleDatasets } from "@/lib/samples";
 import {
   DEFAULT_KEYWORDS,
   buildMappings,
@@ -36,17 +39,17 @@ import {
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Schema Forge — Excel & SQL Keyword Standardizer" },
+      { title: "Schema Forge — Spreadsheet, JSON & SQL Keyword Standardizer" },
       {
         name: "description",
         content:
-          "Merge spreadsheets and SQL dumps, snap loose column wording to standard keywords, and export a clean table. Fully in-browser, nothing stored.",
+          "Schema Forge imports spreadsheets, JSON, and SQL files and statements, snaps loose column names to standard keywords, and stores nothing.",
       },
-      { property: "og:title", content: "Schema Forge — Excel & SQL Keyword Standardizer" },
+      { property: "og:title", content: "Schema Forge — Spreadsheet, JSON & SQL Keyword Standardizer" },
       {
         property: "og:description",
         content:
-          "Merge spreadsheets and SQL dumps, snap loose column wording to standard keywords, and export a clean table. Fully in-browser, nothing stored.",
+          "Schema Forge imports spreadsheets, JSON, and SQL files and statements, snaps loose column names to standard keywords, and stores nothing.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -61,6 +64,7 @@ function Index() {
   const [mode, setMode] = useState<Mode>("manual");
   const [datasets, setDatasets] = useState<Dataset[]>([]);
   const [keywords, setKeywords] = useState<KeywordRule[]>(DEFAULT_KEYWORDS);
+  const [presetId, setPresetId] = useState(GENERIC_PRESET);
   const [overrides, setOverrides] = useState<Record<string, string | null>>({});
   const [dropUnmapped, setDropUnmapped] = useState(false);
   const [dedupe, setDedupe] = useState(true);
@@ -105,7 +109,17 @@ function Index() {
 
   const handleSpreadsheet = async (files: FileList) => {
     const next: Dataset[] = [];
+    let failed = false;
     for (const file of Array.from(files)) {
+      if (/\.(json|jsonl|ndjson)$/i.test(file.name)) {
+        try {
+          next.push(...parseJsonText(await file.text(), file.name));
+        } catch (error) {
+          failed = true;
+          toast.error(error instanceof Error ? error.message : `Could not read ${file.name}.`);
+        }
+        continue;
+      }
       try {
         const book = XLSX.read(await file.arrayBuffer(), { type: "array" });
         for (const name of book.SheetNames) {
@@ -131,10 +145,37 @@ function Index() {
           });
         }
       } catch {
+        failed = true;
         toast.error(`Could not read ${file.name}.`);
       }
     }
-    addDatasets(next);
+    if (next.length || !failed) addDatasets(next);
+  };
+
+  const handleTable = (headers: string[], rows: Row[]) => {
+    addDatasets([
+      {
+        id: `paste-${Math.random().toString(36).slice(2, 10)}`,
+        origin: "spreadsheet",
+        label: "pasted table",
+        headers,
+        rows,
+      },
+    ]);
+  };
+
+  // Swaps the standard keyword list. Mappings are only suggestions shown in the
+  // mapping panel; nothing is merged until the user builds the table.
+  const handlePreset = (id: string) => {
+    const next = presetKeywords(id);
+    const names = new Set(next.map((k) => k.standard));
+    setPresetId(id);
+    setKeywords(next);
+    setOverrides((prev) =>
+      Object.fromEntries(Object.entries(prev).filter(([, v]) => v === null || names.has(v))),
+    );
+    setBuilt(null);
+    toast.success(`${presetLabel(id)}: ${next.length} standard keywords loaded.`);
   };
 
   const handleSql = (text: string, label: string) => {
@@ -208,6 +249,24 @@ function Index() {
     purge();
   };
 
+  const importBar = (
+    <ImportBar
+      datasets={datasets}
+      keywords={keywords}
+      presetId={presetId}
+      onSpreadsheet={handleSpreadsheet}
+      onSql={handleSql}
+      onTable={handleTable}
+      onPreset={handlePreset}
+      onSample={() => addDatasets(trySampleDatasets())}
+      onRemove={(id) => {
+        setDatasets((prev) => prev.filter((d) => d.id !== id));
+        setBuilt(null);
+      }}
+      onPurge={purge}
+    />
+  );
+
   return (
     <main className="mx-auto max-w-5xl px-4 py-10 sm:px-6 sm:py-14">
       <header className="panel p-6">
@@ -216,8 +275,8 @@ function Index() {
           Schema Forge
         </h1>
         <p className="mt-3 max-w-2xl text-muted-foreground">
-          Drop in spreadsheets and SQL dumps, let loose column wording snap to your standard
-          keywords, merge everything into one table, then export. The moment you export, the
+          Import spreadsheets, JSON, and SQL files and statements, let loose column wording
+          snap to your standard keywords, merge everything into one table, then export. The moment you export, the
           session is wiped.
         </p>
         <div className="mt-5 flex flex-wrap gap-3">
@@ -265,16 +324,7 @@ function Index() {
               {datasets.length === 0 && " Import or paste a source first to enable apply."}
             </p>
             <div className="mt-4 space-y-4">
-              <ImportBar
-                datasets={datasets}
-                onSpreadsheet={handleSpreadsheet}
-                onSql={handleSql}
-                onRemove={(id) => {
-                  setDatasets((prev) => prev.filter((d) => d.id !== id));
-                  setBuilt(null);
-                }}
-                onPurge={purge}
-              />
+              {importBar}
               <KeywordEditor
                 keywords={keywords}
                 onAdd={(rule) => {
@@ -303,16 +353,7 @@ function Index() {
               {sourceHeaders.length === 0 && " Import a source first to enable the AI pass."}
             </p>
             <div className="mt-4 space-y-4">
-              <ImportBar
-                datasets={datasets}
-                onSpreadsheet={handleSpreadsheet}
-                onSql={handleSql}
-                onRemove={(id) => {
-                  setDatasets((prev) => prev.filter((d) => d.id !== id));
-                  setBuilt(null);
-                }}
-                onPurge={purge}
-              />
+              {importBar}
               <Button
                 onClick={askAi}
                 disabled={aiBusy || sourceHeaders.length === 0}
@@ -392,6 +433,8 @@ function Index() {
           <ul className="mt-2 space-y-1 text-sm text-muted-foreground">
             <li>· Files are parsed in your browser tab; no server, no upload, no database.</li>
             <li>· Nothing is written to local storage, cookies or any cache.</li>
+            <li>· AI mode sends column names and keywords only, never row values.</li>
+            <li>· No live connections to other tools or databases, so no credentials are kept.</li>
             <li>· The built table is display-only state that dies with the tab.</li>
             <li>· Export wipes the session, leaving no record anywhere but your download.</li>
           </ul>

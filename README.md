@@ -1,32 +1,35 @@
-# SQL & Excel Data Standardizer
+# Schema Forge: SQL & Excel Data Standardizer
 
-Make an Excel database standardizer that you can connect to SQL, change flexible wording into standard Keywords present, also add an import SQL database button as well in case excel and SQL need
+**A client-side, zero-retention tool for standardizing, mapping, and merging Excel and SQL datasets.**
 
-To be merged and keywords need to match, do not include data caching
+Schema Forge connects messy Excel spreadsheets with SQL databases, automatically normalizing flexible wording into standardized keywords—all without caching or storing sensitive data.
 
-Or saving to protect sensitive data, ensure once a table is made it is purely a UI display and once even that
+**Live App:** [flexi-sql-sync.lovable.app](https://flexi-sql-sync.lovable.app)
 
-Is downloaded/exported there’s 0 front end and back end record of any data input
+---
 
-This project was built with [Lovable](https://lovable.dev).
+## Key Features
+* **Keyword Standardization:** Maps flexible, inconsistent wording across spreadsheets into clean, standardized keywords.
+* **SQL & Excel Merging:** Includes a dedicated **Import SQL Database** option to bring in existing SQL data alongside Excel files and ensure keywords match seamlessly before merging.
+* **Zero-Retention Privacy:** Built with strict data protection in mind—no data caching, no backend storage, and no logging.
+* **Ephemeral UI Display:** Generated tables exist strictly in the UI session. Once exported or downloaded, zero frontend or backend record of the input data remains.
 
-**Live app**: https://flexi-sql-sync.lovable.app
+---
 
-## Build with Lovable
+## Built With
+This project was built using [Lovable](https://lovable.dev). Continue developing or iterating in the [Lovable editor](https://lovable.dev/projects/f0c6affb-08d1-4d09-bba3-6847ef1143e2).
 
-Continue developing this project in the [Lovable editor](https://lovable.dev/projects/f0c6affb-08d1-4d09-bba3-6847ef1143e2).
+* **Ship faster:** Describe changes and let Lovable handle the code.
+* **Stay in sync:** Every change made in Lovable is committed straight to this repository.
+* **Full ownership:** Push to `main` on GitHub and your changes sync back into Lovable.
 
-- **Ship faster**: describe what you want to build and Lovable handles the code.
-- **Stay in sync**: every change made in Lovable is committed straight to this repository.
-- **Full ownership**: this code is yours. Push to `main` on GitHub and your changes sync back into Lovable, ready for your next prompt.
+---
 
-## Development
-
-Prefer working locally? You need Node.js and npm — [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating).
+## Local Development
+Prefer working locally? Make sure you have Node.js and npm installed (you can install them via [nvm](https://github.com/nvm-sh/nvm#installing-and-updating)).
 
 ```sh
 git clone <this-repository-url>
 cd <repository-name>
 npm i
 npm run dev
-```

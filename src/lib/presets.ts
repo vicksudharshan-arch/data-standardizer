@@ -226,7 +226,7 @@ const EXTRA_SYNONYMS: Columns = {
   sku: ["item code", "product code", "stock code", "item number"],
   product_name: ["product", "product title", "item", "item name"],
   description: ["details"],
-  price: ["unit price", "rate"],
+  price: ["unit price", "rate", "rrp", "msrp", "retail price", "sale price", "selling price"],
   compare_at_price: ["list price", "original price"],
   inventory_quantity: ["stock", "inventory", "qty on hand", "quantity on hand"],
   vendor: ["supplier", "brand", "manufacturer"],

@@ -2,7 +2,6 @@ import { useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import {
-  Download,
   Keyboard,
   Layers,
   Loader2,
@@ -17,7 +16,7 @@ import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { ImportBar } from "@/components/standardizer/ImportBar";
 import { KeywordEditor, MappingPanel } from "@/components/standardizer/MappingPanel";
-import { ResultTable } from "@/components/standardizer/ResultTable";
+import { Workbench } from "@/components/standardizer/Workbench";
 import { AiReviewDialog, type ReviewRow } from "@/components/standardizer/AiReviewDialog";
 import { suggestMappings } from "@/lib/ai-standardize.functions";
 import { parseJsonText } from "@/lib/importers";
@@ -69,6 +68,7 @@ function Index() {
   const [dropUnmapped, setDropUnmapped] = useState(false);
   const [dedupe, setDedupe] = useState(true);
   const [built, setBuilt] = useState<{ headers: string[]; rows: Row[] } | null>(null);
+  const [buildId, setBuildId] = useState(0);
   const [aiRows, setAiRows] = useState<ReviewRow[]>([]);
   const [aiOpen, setAiOpen] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
@@ -121,7 +121,14 @@ function Index() {
         continue;
       }
       try {
-        const book = XLSX.read(await file.arrayBuffer(), { type: "array" });
+        // Text files keep every cell exactly as written (no silent date or number
+        // re-formatting); real spreadsheet date cells come out as YYYY-MM-DD.
+        const book = XLSX.read(await file.arrayBuffer(), {
+          type: "array",
+          raw: /\.(csv|tsv|txt)$/i.test(file.name),
+          cellDates: true,
+          dateNF: "yyyy-mm-dd",
+        });
         for (const name of book.SheetNames) {
           const sheet = book.Sheets[name];
           if (!sheet) continue;
@@ -237,16 +244,8 @@ function Index() {
   const build = () => {
     const result = standardizeAndMerge(datasets, mappingIndex, { dropUnmapped, dedupe });
     setBuilt(result);
+    setBuildId((n) => n + 1);
     toast.success(`Standardized table built · ${result.rows.length} rows.`);
-  };
-
-  const exportFile = (format: "xlsx" | "csv") => {
-    if (!built) return;
-    const sheet = XLSX.utils.json_to_sheet(built.rows, { header: built.headers });
-    const book = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(book, sheet, "standardized");
-    XLSX.writeFile(book, `standardized.${format}`, { bookType: format });
-    purge();
   };
 
   const importBar = (
@@ -276,7 +275,8 @@ function Index() {
         </h1>
         <p className="mt-3 max-w-2xl text-muted-foreground">
           Import spreadsheets, JSON, and SQL files and statements, let loose column wording
-          snap to your standard keywords, merge everything into one table, then export. The moment you export, the
+          snap to your standard keywords, merge everything into one table, clean it, then export
+          a spreadsheet or a .sql file. The moment you export, the
           session is wiped.
         </p>
         <div className="mt-5 flex flex-wrap gap-3">
@@ -402,31 +402,7 @@ function Index() {
           </section>
         )}
 
-        {built && (
-          <section className="panel p-5">
-            <div className="mb-4 flex flex-wrap items-center gap-3">
-              <div>
-                <h2 className="font-display text-lg font-semibold">Standardized table</h2>
-                <p className="label-mono">
-                  display only · {built.rows.length} rows · {built.headers.length} columns
-                </p>
-              </div>
-              <div className="ml-auto flex gap-2">
-                <Button variant="secondary" onClick={() => exportFile("csv")}>
-                  <Download /> CSV
-                </Button>
-                <Button onClick={() => exportFile("xlsx")}>
-                  <Download /> Excel
-                </Button>
-              </div>
-            </div>
-            <ResultTable headers={built.headers} rows={built.rows} />
-            <p className="mt-3 text-xs text-muted-foreground">
-              Exporting downloads the file and immediately clears every loaded table from this
-              page.
-            </p>
-          </section>
-        )}
+        {built && <Workbench key={buildId} initial={built} onExported={purge} />}
 
         <footer className="panel p-5">
           <p className="label-mono">privacy model</p>
@@ -435,6 +411,7 @@ function Index() {
             <li>· Nothing is written to local storage, cookies or any cache.</li>
             <li>· AI mode sends column names and keywords only, never row values.</li>
             <li>· No live connections to other tools or databases, so no credentials are kept.</li>
+            <li>· Merging, cleaning and SQL export all run in this tab; Undo steps live in memory only.</li>
             <li>· The built table is display-only state that dies with the tab.</li>
             <li>· Export wipes the session, leaving no record anywhere but your download.</li>
           </ul>

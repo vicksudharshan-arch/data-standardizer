@@ -39,9 +39,24 @@ export const DEFAULT_KEYWORDS: KeywordRule[] = [
   { standard: "created_at", synonyms: ["created", "date created", "creation date", "signup date"] },
   { standard: "updated_at", synonyms: ["updated", "last modified", "modified date"] },
   { standard: "status", synonyms: ["state flag", "record status", "stage"] },
-  { standard: "amount", synonyms: ["value", "total", "price", "cost", "revenue", "sum"] },
+  {
+    standard: "amount",
+    synonyms: ["value", "total", "price", "cost", "revenue", "sum", "rrp", "msrp", "unit price", "retail price", "list price", "sale price", "selling price"],
+  },
   { standard: "quantity", synonyms: ["qty", "count", "units", "number of items"] },
   { standard: "notes", synonyms: ["comment", "comments", "remarks", "description", "memo"] },
+  {
+    standard: "sku",
+    synonyms: ["item code", "item number", "item no", "product code", "part number", "part no", "stock code", "article number", "product id", "item id", "variant sku", "stock keeping unit"],
+  },
+  {
+    standard: "product_name",
+    synonyms: ["product", "item", "item name", "product title", "title", "product description", "item description", "product desc"],
+  },
+  {
+    standard: "category",
+    synonyms: ["department", "dept", "product type", "product category", "item type", "type", "product group"],
+  },
 ];
 
 export const normalize = (value: string) =>

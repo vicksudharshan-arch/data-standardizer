@@ -50,8 +50,8 @@ export function AiReviewDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85vh] gap-0 overflow-hidden p-0 sm:max-w-2xl">
-        <DialogHeader className="border-b border-border p-5">
+      <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
+        <DialogHeader className="shrink-0 border-b border-border p-5">
           <DialogTitle className="flex items-center gap-2 font-display">
             <Sparkles className="size-4 text-primary" /> Confirm AI standardization
           </DialogTitle>
@@ -61,56 +61,58 @@ export function AiReviewDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="max-h-[45vh] overflow-y-auto px-5">
-          {edited.length === 0 ? (
-            <p className="py-6 text-sm text-muted-foreground">No changes queued.</p>
-          ) : (
-            <ul className="divide-y divide-border">
-              {edited.map((r) => (
-                <li key={r.source} className="flex items-center gap-3 py-3">
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate font-mono text-sm">
-                      {r.source} <span className="text-muted-foreground">→</span>{" "}
-                      <span className="text-primary">{r.standard}</span>
-                    </p>
-                    <p className="label-mono truncate">
-                      {r.current ? `was ${r.current}` : "was unmapped"}
-                      {r.is_new_keyword ? " · new keyword" : ""} · {r.reason}
-                    </p>
-                  </div>
-                  <button
-                    aria-label={`Remove ${r.source}`}
-                    onClick={() => setEdited((prev) => prev.filter((x) => x.source !== r.source))}
-                    className="text-muted-foreground transition-colors hover:text-destructive"
-                  >
-                    <Trash2 className="size-4" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="px-5">
+            {edited.length === 0 ? (
+              <p className="py-6 text-sm text-muted-foreground">No changes queued.</p>
+            ) : (
+              <ul className="divide-y divide-border">
+                {edited.map((r) => (
+                  <li key={r.source} className="flex items-center gap-3 py-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-mono text-sm">
+                        {r.source} <span className="text-muted-foreground">→</span>{" "}
+                        <span className="text-primary">{r.standard}</span>
+                      </p>
+                      <p className="label-mono truncate">
+                        {r.current ? `was ${r.current}` : "was unmapped"}
+                        {r.is_new_keyword ? " · new keyword" : ""} · {r.reason}
+                      </p>
+                    </div>
+                    <button
+                      aria-label={`Remove ${r.source}`}
+                      onClick={() => setEdited((prev) => prev.filter((x) => x.source !== r.source))}
+                      className="text-muted-foreground transition-colors hover:text-destructive"
+                    >
+                      <Trash2 className="size-4" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="flex flex-col gap-2 border-t border-border p-5 sm:flex-row">
+            <Input
+              value={newSource}
+              onChange={(e) => setNewSource(e.target.value)}
+              placeholder="column wording"
+              className="font-mono"
+            />
+            <Input
+              value={newStandard}
+              onChange={(e) => setNewStandard(e.target.value)}
+              placeholder="standard_keyword"
+              className="font-mono"
+              onKeyDown={(e) => e.key === "Enter" && addRow()}
+            />
+            <Button variant="secondary" onClick={addRow}>
+              <Plus /> Add
+            </Button>
+          </div>
         </div>
 
-        <div className="flex flex-col gap-2 border-t border-border p-5 sm:flex-row">
-          <Input
-            value={newSource}
-            onChange={(e) => setNewSource(e.target.value)}
-            placeholder="column wording"
-            className="font-mono"
-          />
-          <Input
-            value={newStandard}
-            onChange={(e) => setNewStandard(e.target.value)}
-            placeholder="standard_keyword"
-            className="font-mono"
-            onKeyDown={(e) => e.key === "Enter" && addRow()}
-          />
-          <Button variant="secondary" onClick={addRow}>
-            <Plus /> Add
-          </Button>
-        </div>
-
-        <DialogFooter className="border-t border-border p-5">
+        <DialogFooter className="shrink-0 border-t border-border p-5">
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>

@@ -194,7 +194,7 @@ export function generateSql(table: Table, types: Record<string, ColumnType>, opt
   }
 
   const out: string[] = [
-    `-- Generated in the browser by Schema Forge for ${DIALECT_LABELS[dialect]}.`,
+    `-- Generated in the browser by Excel & SQL Data Standardizer for ${DIALECT_LABELS[dialect]}.`,
     `-- ${table.rows.length} rows, ${columns.length} columns. Blank cells are NULL.`,
     ...notes.map((n) => `-- Note: ${n}`),
     "",

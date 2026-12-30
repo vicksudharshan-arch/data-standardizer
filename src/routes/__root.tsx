@@ -79,10 +79,10 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Schema Forge — Spreadsheet, JSON & SQL Keyword Standardizer" },
+      { title: "Excel & SQL Data Standardizer" },
       { name: "description", content: "Imports spreadsheets, JSON, and SQL files and statements, and standardizes column names in your browser. Nothing is stored." },
       { name: "author", content: "Lovable" },
-      { property: "og:title", content: "Schema Forge" },
+      { property: "og:title", content: "Excel & SQL Data Standardizer" },
       { property: "og:description", content: "Imports spreadsheets, JSON, and SQL files and statements, and standardizes column names in your browser. Nothing is stored." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },

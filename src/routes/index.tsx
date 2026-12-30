@@ -39,17 +39,17 @@ import {
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Schema Forge — Spreadsheet, JSON & SQL Keyword Standardizer" },
+      { title: "Excel & SQL Data Standardizer" },
       {
         name: "description",
         content:
-          "Schema Forge imports spreadsheets, JSON, and SQL files and statements, snaps loose column names to standard keywords, and stores nothing.",
+          "Excel & SQL Data Standardizer imports spreadsheets, JSON, and SQL files and statements, snaps loose column names to standard keywords, and stores nothing.",
       },
-      { property: "og:title", content: "Schema Forge — Spreadsheet, JSON & SQL Keyword Standardizer" },
+      { property: "og:title", content: "Excel & SQL Data Standardizer" },
       {
         property: "og:description",
         content:
-          "Schema Forge imports spreadsheets, JSON, and SQL files and statements, snaps loose column names to standard keywords, and stores nothing.",
+          "Excel & SQL Data Standardizer imports spreadsheets, JSON, and SQL files and statements, snaps loose column names to standard keywords, and stores nothing.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -250,7 +250,7 @@ function Index() {
       <header className="panel p-6">
         <p className="label-mono">in-browser · zero retention</p>
         <h1 className="mt-2 font-display text-3xl font-bold tracking-tight sm:text-4xl">
-          Schema Forge
+          Excel & SQL Data Standardizer
         </h1>
         <p className="mt-3 max-w-2xl text-muted-foreground">
           Import spreadsheets, JSON, and SQL files and statements, let loose column wording

@@ -1,8 +1,8 @@
-# Schema Forge: SQL & Excel Data Standardizer
+# Excel & SQL Data Standardizer
 
 **A client-side, zero-retention tool for standardizing, mapping, and merging Excel and SQL datasets.**
 
-Schema Forge connects messy Excel spreadsheets with SQL databases, automatically normalizing flexible wording into standardized keywords—all without caching or storing sensitive data.
+Excel & SQL Data Standardizer connects messy Excel spreadsheets with SQL databases, automatically normalizing flexible wording into standardized keywords—all without caching or storing sensitive data.
 
 **Live App:** [flexi-sql-sync.lovable.app](https://flexi-sql-sync.lovable.app)
 

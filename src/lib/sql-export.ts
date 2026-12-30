@@ -134,7 +134,7 @@ export function checkReadiness(
       detail:
         badCells === 0
           ? "nothing flagged"
-          : `${badCells} value${badCells === 1 ? "" : "s"} could not be read as a number or date (kept unchanged)`,
+          : `${badCells} value${badCells === 1 ? "" : "s"} could not be read as a number, date or yes/no (kept unchanged)`,
     },
   ];
 }
@@ -174,8 +174,9 @@ export function generateSql(table: Table, types: Record<string, ColumnType>, opt
       }
       sql = dialect === "sqlite" ? "REAL" : dialect === "mysql" ? `DECIMAL(${Math.min(65, whole + scale)},${Math.min(30, scale)})` : `NUMERIC(${whole + scale},${scale})`;
     } else if (type === "date") sql = dialect === "sqlite" ? "TEXT" : "DATE";
+    else if (type === "boolean") sql = dialect === "sqlite" ? "INTEGER" : "BOOLEAN";
     else sql = dialect === "mysql" && h === primary ? "VARCHAR(255)" : "TEXT";
-    return { name: h, numeric: type === "integer" || type === "decimal", sql };
+    return { name: h, numeric: type === "integer" || type === "decimal", boolean: type === "boolean", sql };
   });
 
   if (options.keyColumn && !primary) {
@@ -209,6 +210,7 @@ export function generateSql(table: Table, types: Record<string, ColumnType>, opt
       .map((c) => {
         const v = row[c.name] ?? "";
         if (v === "") return "NULL";
+        if (c.boolean) return dialect === "sqlite" ? (v === "true" ? "1" : "0") : v.toUpperCase();
         return c.numeric ? v : quoteText(v, dialect);
       })
       .join(", ")})`;

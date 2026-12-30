@@ -1,5 +1,6 @@
 // Pure client-side, in-memory only. Nothing here writes to disk, storage,
 // cookies, IndexedDB or any network endpoint.
+import { isReserved, toSnakeCase } from "./sql-export";
 
 export type Row = Record<string, string>;
 
@@ -9,6 +10,8 @@ export type Dataset = {
   label: string;
   headers: string[];
   rows: Row[];
+  /** What the importer tidied up on the way in (title rows skipped, merged cells filled…). */
+  notes?: string[];
 };
 
 export type KeywordRule = {
@@ -36,26 +39,28 @@ export const DEFAULT_KEYWORDS: KeywordRule[] = [
   { standard: "state", synonyms: ["province", "region", "county"] },
   { standard: "postal_code", synonyms: ["zip", "zipcode", "zip code", "postcode", "post code"] },
   { standard: "country", synonyms: ["nation", "country code"] },
-  { standard: "created_at", synonyms: ["created", "date created", "creation date", "signup date"] },
+  { standard: "created_at", synonyms: ["created", "date created", "creation date", "signup date", "date added", "added on", "added date", "created on", "created date", "joined", "date joined", "join date"] },
   { standard: "updated_at", synonyms: ["updated", "last modified", "modified date"] },
   { standard: "status", synonyms: ["state flag", "record status", "stage"] },
+  { standard: "amount", synonyms: ["value", "total", "revenue", "sum", "order total", "grand total", "total amount"] },
   {
-    standard: "amount",
-    synonyms: ["value", "total", "price", "cost", "revenue", "sum", "rrp", "msrp", "unit price", "retail price", "list price", "sale price", "selling price"],
+    standard: "price",
+    synonyms: ["cost", "rrp", "msrp", "unit price", "unit cost", "unit cost price", "cost price", "retail price", "list price", "sale price", "selling price", "variant price", "item price", "product price", "price each"],
   },
   { standard: "quantity", synonyms: ["qty", "count", "units", "number of items"] },
   { standard: "notes", synonyms: ["comment", "comments", "remarks", "description", "memo"] },
   {
     standard: "sku",
-    synonyms: ["item code", "item number", "item no", "product code", "part number", "part no", "stock code", "article number", "product id", "item id", "variant sku", "stock keeping unit"],
+    synonyms: ["item code", "item number", "item no", "product code", "part number", "part no", "stock code", "article number", "product id", "item id", "variant sku", "stock keeping unit", "sku code", "sku number", "product sku", "item sku", "product number", "product no"],
   },
   {
     standard: "product_name",
-    synonyms: ["product", "item", "item name", "product title", "title", "product description", "item description", "product desc"],
+    synonyms: ["product", "item", "item name", "product title", "title", "product description", "item description", "product desc", "item title", "product label"],
   },
+  { standard: "supplier", synonyms: ["vendor", "supplier name", "vendor name", "manufacturer", "supplied by"] },
   {
     standard: "category",
-    synonyms: ["department", "dept", "product type", "product category", "item type", "type", "product group"],
+    synonyms: ["department", "dept", "product type", "product category", "item type", "type", "product group", "category name", "item category", "department name"],
   },
 ];
 
@@ -139,47 +144,163 @@ export function buildMappings(headers: string[], keywords: KeywordRule[]): Heade
   return headers.map((h) => matchHeader(h, keywords));
 }
 
-/** Applies mappings and merges every dataset into one standardized table. */
+type ContextRule = { from: string; to: string; header?: RegExp; unless?: string[] };
+
+// A loose word that means something more specific next to other sources:
+// "id" beside a "SKU" file is the SKU, "amount" beside a "Price" file is the price.
+const CONTEXT_RULES: ContextRule[] = [
+  { from: "full_name", to: "product_name", header: /^name$/, unless: ["email", "first_name", "last_name", "phone"] },
+  { from: "id", to: "sku", header: /^(id|code)$/, unless: ["email", "first_name", "last_name", "full_name"] },
+  { from: "amount", to: "price", header: /^amount$/ },
+];
+
+/** Re-points loose headers using what the other imported tables hold. Shown in the mapping list like any other match. */
+export function applyContext(
+  mappings: HeaderMapping[],
+  datasets: Pick<Dataset, "headers">[],
+  keywords: KeywordRule[],
+): HeaderMapping[] {
+  const standards = new Set(keywords.map((k) => k.standard));
+  let out = mappings;
+  for (const rule of CONTEXT_RULES) {
+    if (!standards.has(rule.to) || !out.some((m) => m.standard === rule.to)) continue;
+    const byHeader = new Map(out.map((m) => [m.source, m.standard]));
+    out = out.map((m) => {
+      if (m.standard !== rule.from || (rule.header && !rule.header.test(compact(m.source)))) return m;
+      const holders = datasets.filter((d) => d.headers.includes(m.source));
+      const blocked = holders.some((d) =>
+        d.headers.some((h) => {
+          const standard = byHeader.get(h);
+          return h !== m.source && (standard === rule.to || (!!standard && !!rule.unless?.includes(standard)));
+        }),
+      );
+      return blocked ? m : { ...m, standard: rule.to, confidence: 0.8, method: "synonym" as const };
+    });
+  }
+  return out;
+}
+
+export type BuildConflict = {
+  column: string;
+  table: string;
+  row: number;
+  kept: { source: string; value: string };
+  others: { source: string; value: string }[];
+};
+
+export type BuildResult = {
+  headers: string[];
+  rows: Row[];
+  /** Every source header and the column it ended up in. */
+  renames: { source: string; column: string }[];
+  /** Rows where two source columns for the same field disagreed. */
+  conflicts: BuildConflict[];
+  conflictTotal: number;
+  /** Columns holding the values that lost a conflict, so nothing is overwritten. */
+  otherColumns: Record<string, string>;
+};
+
+const loose = (v: string) => {
+  const t = v.trim().toLowerCase().replace(/\s+/g, " ");
+  const n = t.replace(/^[^\d-]+|[^\d]+$/g, "").replace(/,/g, "");
+  return /^-?\d+(\.\d+)?$/.test(n) ? String(Number(n)) : t;
+};
+
+/**
+ * Applies mappings and merges every dataset into one table. Column names come
+ * out as unique snake_case that is not a reserved SQL word, and every source
+ * column for the same field lands in ONE column. When one row holds two
+ * different values for it, the first is kept and the others go to `<name>_other`.
+ */
 export function standardizeAndMerge(
   datasets: Dataset[],
   mappings: Record<string, HeaderMapping>,
   options: { dropUnmapped: boolean; dedupe: boolean },
-): { headers: string[]; rows: Row[] } {
-  const headers: string[] = [];
-  const push = (h: string) => {
-    if (h && !headers.includes(h)) headers.push(h);
+): BuildResult {
+  const names = new Map<string, string>();
+  const columnFor = (source: string): string | null => {
+    const target = mappings[source]?.standard ?? (options.dropUnmapped ? null : source);
+    if (!target) return null;
+    const hit = names.get(target);
+    if (hit) return hit;
+    let name = toSnakeCase(target) || `column_${names.size + 1}`;
+    if (isReserved(name)) name = `${name}_value`;
+    names.set(target, name);
+    return name;
   };
 
+  const headers: string[] = [];
+  const renames: BuildResult["renames"] = [];
+  const seenSources = new Set<string>();
   for (const ds of datasets) {
     for (const h of ds.headers) {
-      const target = mappings[h]?.standard;
-      if (target) push(target);
-      else if (!options.dropUnmapped) push(h);
+      const column = columnFor(h);
+      if (!column) continue;
+      if (!headers.includes(column)) headers.push(column);
+      if (!seenSources.has(h)) {
+        seenSources.add(h);
+        renames.push({ source: h, column });
+      }
     }
   }
 
+  const conflicts: BuildConflict[] = [];
+  const otherColumns: Record<string, string> = {};
+  let conflictTotal = 0;
   const rows: Row[] = [];
-  const seen = new Set<string>();
   for (const ds of datasets) {
-    for (const row of ds.rows) {
+    const plan = ds.headers.map((h) => [h, columnFor(h)] as const);
+    ds.rows.forEach((row, i) => {
       const out: Row = {};
-      for (const h of ds.headers) {
-        const target = mappings[h]?.standard ?? (options.dropUnmapped ? null : h);
-        if (!target) continue;
+      const from: Record<string, string> = {};
+      for (const [h, column] of plan) {
+        if (!column) continue;
         const value = (row[h] ?? "").toString().trim();
-        if (value !== "" || out[target] === undefined) out[target] = value;
-      }
-      for (const h of headers) if (out[h] === undefined) out[h] = "";
-      if (options.dedupe) {
-        const fingerprint = headers.map((h) => out[h]).join("\u0001");
-        if (seen.has(fingerprint)) continue;
-        seen.add(fingerprint);
+        const held = out[column];
+        if (!held) {
+          out[column] = value;
+          if (value) from[column] = h;
+          continue;
+        }
+        if (!value || loose(value) === loose(held)) continue;
+        let other = otherColumns[column];
+        if (!other) {
+          other = `${column}_other`;
+          for (let n = 2; headers.includes(other); n++) other = `${column}_other_${n}`;
+          otherColumns[column] = other;
+          headers.splice(headers.indexOf(column) + 1, 0, other);
+        }
+        out[other] = out[other] ? `${out[other]} | ${value}` : value;
+        conflictTotal++;
+        const last = conflicts[conflicts.length - 1];
+        if (last && last.column === column && last.table === ds.label && last.row === i + 1) {
+          last.others.push({ source: h, value });
+        } else if (conflicts.length < 200) {
+          conflicts.push({
+            column,
+            table: ds.label,
+            row: i + 1,
+            kept: { source: from[column] ?? column, value: held },
+            others: [{ source: h, value }],
+          });
+        }
       }
       rows.push(out);
-    }
+    });
   }
-  return { headers, rows };
+  for (const row of rows) for (const h of headers) if (row[h] === undefined) row[h] = "";
+
+  if (!options.dedupe) return { headers, rows, renames, conflicts, conflictTotal, otherColumns };
+  const seen = new Set<string>();
+  const unique = rows.filter((row) => {
+    const print = headers.map((h) => row[h]).join("\u0001");
+    if (seen.has(print)) return false;
+    seen.add(print);
+    return true;
+  });
+  return { headers, rows: unique, renames, conflicts, conflictTotal, otherColumns };
 }
+
 
 /** Parses a .sql dump / statement text into tables. Text is never sent anywhere. */
 export function parseSqlDump(sql: string): Dataset[] {

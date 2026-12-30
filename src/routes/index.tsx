@@ -9,7 +9,6 @@ import {
   Sparkles,
   Table2,
 } from "lucide-react";
-import * as XLSX from "xlsx";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -22,14 +21,16 @@ import { suggestMappings } from "@/lib/ai-standardize.functions";
 import { parseJsonText } from "@/lib/importers";
 import { GENERIC_PRESET, presetKeywords, presetLabel } from "@/lib/presets";
 import { trySampleDatasets } from "@/lib/samples";
+import { readSpreadsheetFile } from "@/lib/spreadsheet";
 import {
   DEFAULT_KEYWORDS,
+  applyContext,
   buildMappings,
-  matchHeader,
   parseSqlDump,
   standardizeAndMerge,
   type Dataset,
   type HeaderMapping,
+  type BuildResult,
   type KeywordRule,
   type Row,
 } from "@/lib/standardizer";
@@ -66,8 +67,7 @@ function Index() {
   const [presetId, setPresetId] = useState(GENERIC_PRESET);
   const [overrides, setOverrides] = useState<Record<string, string | null>>({});
   const [dropUnmapped, setDropUnmapped] = useState(false);
-  const [dedupe, setDedupe] = useState(true);
-  const [built, setBuilt] = useState<{ headers: string[]; rows: Row[] } | null>(null);
+  const [built, setBuilt] = useState<BuildResult | null>(null);
   const [buildId, setBuildId] = useState(0);
   const [aiRows, setAiRows] = useState<ReviewRow[]>([]);
   const [aiOpen, setAiOpen] = useState(false);
@@ -81,13 +81,19 @@ function Index() {
     return all;
   }, [datasets]);
 
+  // Keyword matches, sharpened by what the other tables hold (a bare "id" next to a SKU file is the SKU).
+  const autoMappings = useMemo(
+    () => applyContext(buildMappings(sourceHeaders, keywords), datasets, keywords),
+    [sourceHeaders, keywords, datasets],
+  );
+
   const mappings = useMemo<HeaderMapping[]>(() => {
-    return buildMappings(sourceHeaders, keywords).map((m) =>
+    return autoMappings.map((m) =>
       m.source in overrides
         ? { ...m, standard: overrides[m.source] ?? null, confidence: 1, method: "manual" as const }
         : m,
     );
-  }, [sourceHeaders, keywords, overrides]);
+  }, [autoMappings, overrides]);
 
   const mappingIndex = useMemo(
     () => Object.fromEntries(mappings.map((m) => [m.source, m])),
@@ -121,36 +127,9 @@ function Index() {
         continue;
       }
       try {
-        // Text files keep every cell exactly as written (no silent date or number
-        // re-formatting); real spreadsheet date cells come out as YYYY-MM-DD.
-        const book = XLSX.read(await file.arrayBuffer(), {
-          type: "array",
-          raw: /\.(csv|tsv|txt)$/i.test(file.name),
-          cellDates: true,
-          dateNF: "yyyy-mm-dd",
-        });
-        for (const name of book.SheetNames) {
-          const sheet = book.Sheets[name];
-          if (!sheet) continue;
-          const raw = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, {
-            defval: "",
-            raw: false,
-          });
-          const firstRow = raw[0];
-          if (!firstRow) continue;
-          const headers = Object.keys(firstRow).filter((h) => h.trim() !== "");
-          next.push({
-            id: `xl-${name}-${Math.random().toString(36).slice(2, 8)}`,
-            origin: "spreadsheet",
-            label: book.SheetNames.length > 1 ? `${file.name} · ${name}` : file.name,
-            headers,
-            rows: raw.map((r) => {
-              const row: Row = {};
-              for (const h of headers) row[h] = String(r[h] ?? "").trim();
-              return row;
-            }),
-          });
-        }
+        // Text files keep every cell exactly as written; real spreadsheet date cells
+        // come out as YYYY-MM-DD and zero-padded cells keep their leading zeros.
+        next.push(...readSpreadsheetFile(await file.arrayBuffer(), file.name));
       } catch {
         failed = true;
         toast.error(`Could not read ${file.name}.`);
@@ -242,10 +221,10 @@ function Index() {
 
 
   const build = () => {
-    const result = standardizeAndMerge(datasets, mappingIndex, { dropUnmapped, dedupe });
+    const result = standardizeAndMerge(datasets, mappingIndex, { dropUnmapped, dedupe: false });
     setBuilt(result);
     setBuildId((n) => n + 1);
-    toast.success(`Standardized table built · ${result.rows.length} rows.`);
+    toast.success(`Standardized table built · ${result.rows.length} rows, strict standard applied.`);
   };
 
   const importBar = (
@@ -275,8 +254,8 @@ function Index() {
         </h1>
         <p className="mt-3 max-w-2xl text-muted-foreground">
           Import spreadsheets, JSON, and SQL files and statements, let loose column wording
-          snap to your standard keywords, merge everything into one table, clean it, then export
-          a spreadsheet or a .sql file. The moment you export, the
+          and formats snap to one strict, SQL-friendly standard as everything merges into one
+          table, then export a spreadsheet or a .sql file. The moment you export, the
           session is wiped.
         </p>
         <div className="mt-5 flex flex-wrap gap-3">
@@ -373,8 +352,8 @@ function Index() {
           keywords={keywords}
           onChange={(source, standard) => {
             setOverrides((prev) => {
-              const auto = matchHeader(source, keywords);
-              if (auto.standard === standard) {
+              const auto = autoMappings.find((m) => m.source === source);
+              if (auto?.standard === standard) {
                 const { [source]: _drop, ...rest } = prev;
                 return rest;
               }
@@ -387,10 +366,6 @@ function Index() {
         {datasets.length > 0 && (
           <section className="panel p-5">
             <div className="flex flex-wrap items-center gap-6">
-              <div className="flex items-center gap-2">
-                <Switch id="dedupe" checked={dedupe} onCheckedChange={setDedupe} />
-                <Label htmlFor="dedupe">Remove duplicate rows on merge</Label>
-              </div>
               <div className="flex items-center gap-2">
                 <Switch id="drop" checked={dropUnmapped} onCheckedChange={setDropUnmapped} />
                 <Label htmlFor="drop">Drop columns with no standard keyword</Label>
@@ -411,7 +386,7 @@ function Index() {
             <li>· Nothing is written to local storage, cookies or any cache.</li>
             <li>· AI mode sends column names and keywords only, never row values.</li>
             <li>· No live connections to other tools or databases, so no credentials are kept.</li>
-            <li>· Merging, cleaning and SQL export all run in this tab; Undo steps live in memory only.</li>
+            <li>· Standardizing, merging, cleaning and SQL export all run in this tab; Undo steps live in memory only.</li>
             <li>· The built table is display-only state that dies with the tab.</li>
             <li>· Export wipes the session, leaving no record anywhere but your download.</li>
           </ul>

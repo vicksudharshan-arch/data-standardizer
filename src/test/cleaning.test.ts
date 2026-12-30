@@ -20,6 +20,7 @@ import { parseDelimited } from "../lib/importers";
 import { checkReadiness, fixColumnNames, generateSql, toCsv } from "../lib/sql-export";
 import {
   DEFAULT_KEYWORDS,
+  applyContext,
   buildMappings,
   matchHeader,
   parseSqlDump,
@@ -49,7 +50,7 @@ const one = (header: string, values: string[]): Table => ({
 
 const column = (t: Table, h: string) => t.rows.map((r) => r[h]);
 
-function buildProducts(): Table {
+function buildProducts() {
   const csv = (text: string, label: string): Dataset => {
     const parsed = parseDelimited(text);
     if (!parsed) throw new Error(`${label} did not parse`);
@@ -58,8 +59,10 @@ function buildProducts(): Table {
   };
   const datasets = [csv(WAREHOUSE_CSV, "warehouse"), csv(SHOP_CSV, "shop"), ...parseSqlDump(STOCK_SQL)];
   const headers = [...new Set(datasets.flatMap((d) => d.headers))];
-  const mappings = Object.fromEntries(buildMappings(headers, DEFAULT_KEYWORDS).map((m) => [m.source, m]));
-  return standardizeAndMerge(datasets, mappings, { dropUnmapped: false, dedupe: true });
+  const mappings = Object.fromEntries(
+    applyContext(buildMappings(headers, DEFAULT_KEYWORDS), datasets, DEFAULT_KEYWORDS).map((m) => [m.source, m]),
+  );
+  return standardizeAndMerge(datasets, mappings, { dropUnmapped: false, dedupe: false });
 }
 
 describe("built-in synonyms", () => {
@@ -70,8 +73,18 @@ describe("built-in synonyms", () => {
     ["Product Name", "product_name"],
     ["Department", "category"],
     ["product_type", "category"],
-    ["RRP", "amount"],
-    ["Price", "amount"],
+    ["RRP", "price"],
+    ["Price", "price"],
+    ["PRODUCT_ID", "sku"],
+    ["Variant SKU", "sku"],
+    ["Item Name", "product_name"],
+    ["Title", "product_name"],
+    ["Dept", "category"],
+    ["Category Name", "category"],
+    ["Product Type", "category"],
+    ["Unit Cost", "price"],
+    ["Unit Price", "price"],
+    ["Variant Price", "price"],
   ])("%s maps to %s", (header, standard) => {
     expect(matchHeader(header, DEFAULT_KEYWORDS).standard).toBe(standard);
   });
@@ -243,22 +256,22 @@ describe("SQL readiness and export", () => {
 describe("three-source messy product set", () => {
   const built = buildProducts();
 
-  it("suggests folding id into sku and merges the rest by hand", () => {
-    expect(built.rows).toHaveLength(15);
-    expect(suggestMerges(built)).toEqual([{ columns: ["sku", "id"], target: "sku", conflicts: 0 }]);
+  it("builds one snake_case column per meaning without any manual merging", () => {
+    expect(built.rows).toHaveLength(16);
+    expect(built.headers).toEqual(["sku", "product_name", "category", "price", "created_at", "supplier", "brand"]);
+    expect(built.conflictTotal).toBe(0);
+    expect(suggestMerges(built)).toEqual([]);
   });
 
-  let t = mergeColumns(built, ["sku", "id"], "sku");
-  t = mergeColumns(t, ["Date Added", "created_at", "added_on"], "date_added");
-  t = mergeColumns(t, ["Supplier", "Vendor", "brand"], "supplier");
+  const t = mergeColumns(mergeColumns(built, ["supplier", "brand"], "supplier"), ["created_at"], "date_added");
   const types = typesOf(t);
   const key = suggestKeyColumn(t.headers, types);
   const cleaned = cleanTable(t, config(t, { keyColumn: key, keyStrategy: "merge" }));
 
   it("ends with one column per meaning and the right types", () => {
-    expect(t.headers).toEqual(["sku", "product_name", "category", "amount", "date_added", "supplier"]);
+    expect(t.headers).toEqual(["sku", "product_name", "category", "price", "date_added", "supplier"]);
     expect(types).toEqual({
-      sku: "id", product_name: "text", category: "text", amount: "decimal", date_added: "date", supplier: "text",
+      sku: "id", product_name: "text", category: "text", price: "decimal", date_added: "date", supplier: "text",
     });
     expect(key).toBe("sku");
   });
@@ -272,20 +285,20 @@ describe("three-source messy product set", () => {
     ]);
     expect(rows[0]).toEqual({
       sku: "HG-1017", product_name: "Maple Chopping Board", category: "Kitchen",
-      amount: "14.00", date_added: "2026-03-26", supplier: "Maple & Co",
+      price: "14.00", date_added: "2026-03-26", supplier: "Maple & Co",
     });
-    expect(rows[2]?.["amount"]).toBe("1200.00");
-    expect(rows[3]?.["amount"]).toBe("");
-    expect(rows[5]).toMatchObject({ amount: "32.50", date_added: "2026-05-29", category: "Home", supplier: "Brightside" });
-    expect(rows[7]).toMatchObject({ amount: "", date_added: "2026-06-03", category: "Office" });
+    expect(rows[2]?.["price"]).toBe("1200.00");
+    expect(rows[3]?.["price"]).toBe("");
+    expect(rows[5]).toMatchObject({ price: "32.50", date_added: "2026-05-29", category: "Home", supplier: "Brightside" });
+    expect(rows[7]).toMatchObject({ price: "", date_added: "2026-06-03", category: "Office" });
     expect(rows[9]).toMatchObject({ date_added: "2026-06-10", supplier: "Fieldnote Goods" });
-    expect(rows[11]).toMatchObject({ sku: "XX-BAD-1", amount: "twelve", date_added: "sometime" });
+    expect(rows[11]).toMatchObject({ sku: "XX-BAD-1", price: "twelve", date_added: "sometime" });
     expect(cleaned.unparsed.map((u) => `${u.column}:${u.value}`).sort()).toEqual([
-      "amount:twelve", "date_added:sometime", "sku:XX-BAD-1",
+      "date_added:sometime", "price:twelve", "sku:XX-BAD-1",
     ]);
     expect(cleaned.duplicates.groups.find((g) => g.key === "HG-1019")?.conflicts).toEqual([
       { column: "product_name", values: ["Linen Apron", "Linen Apron XL"] },
-      { column: "amount", values: ["1200.00", "1250.00"] },
+      { column: "price", values: ["1200.00", "1250.00"] },
     ]);
   });
 
@@ -305,8 +318,8 @@ describe("three-source messy product set", () => {
       [
         join(dir, "t.db"),
         `.read ${join(dir, "products.sql")}`,
-        "select count(*), count(amount), round(sum(amount), 2), min(date_added), max(date_added) from products;",
-        "select typeof(amount), supplier from products where sku = 'XX-BAD-1';",
+        "select count(*), count(price), round(sum(price), 2), min(date_added), max(date_added) from products;",
+        "select typeof(price), supplier from products where sku = 'XX-BAD-1';",
       ],
       { encoding: "utf8" },
     );

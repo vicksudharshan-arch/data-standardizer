@@ -261,6 +261,17 @@ export function ImportBar({
           ))}
         </ul>
       )}
+      {datasets.some((ds) => ds.notes?.length) && (
+        <ul className="mt-2 space-y-1 text-xs text-muted-foreground" data-testid="import-notes">
+          {datasets
+            .filter((ds) => ds.notes?.length)
+            .map((ds) => (
+              <li key={ds.id} className="break-words">
+                <span className="font-mono">{ds.label}:</span> {ds.notes?.join(" · ")}
+              </li>
+            ))}
+        </ul>
+      )}
 
       <Dialog open={pasteOpen} onOpenChange={setPasteOpen}>
         <DialogContent>

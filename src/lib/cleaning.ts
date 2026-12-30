@@ -3,7 +3,7 @@
 import type { Row } from "./standardizer";
 
 export type Table = { headers: string[]; rows: Row[] };
-export type ColumnType = "text" | "integer" | "decimal" | "date" | "id";
+export type ColumnType = "text" | "integer" | "decimal" | "date" | "id" | "boolean";
 export type DateOrder = "dmy" | "mdy";
 export type DateOrderFinding = DateOrder | "ambiguous" | "mixed" | "none";
 export type KeyStrategy = "report" | "first" | "last" | "merge";
@@ -13,11 +13,13 @@ export type RuleId =
   | "numbers"
   | "dates"
   | "ids"
+  | "booleans"
   | "casing"
+  | "mapped"
   | "exactDuplicates"
   | "keyDuplicates";
 
-export type CleanRules = Record<Exclude<RuleId, "keyDuplicates">, boolean>;
+export type CleanRules = Record<Exclude<RuleId, "keyDuplicates" | "mapped">, boolean>;
 
 export const DEFAULT_RULES: CleanRules = {
   whitespace: true,
@@ -25,17 +27,20 @@ export const DEFAULT_RULES: CleanRules = {
   numbers: true,
   dates: true,
   ids: true,
+  booleans: true,
   casing: true,
   exactDuplicates: true,
 };
 
 export const RULE_LABELS: Record<RuleId, string> = {
   whitespace: "Trim and collapse whitespace",
-  blanks: "Blank markers (N/A, null, -) become empty",
+  blanks: "Blank markers (N/A, null, -) become empty (NULL)",
   numbers: "Numbers: strip currency and thousands separators",
   dates: "Dates to YYYY-MM-DD",
   ids: "IDs and SKUs: one consistent format",
+  booleans: "Yes/no values become true or false",
   casing: "Text casing: unify variants of the same value",
+  mapped: "Your own value replacements",
   exactDuplicates: "Remove exact duplicate rows",
   keyDuplicates: "Repeated key values",
 };
@@ -46,7 +51,14 @@ export type CleanConfig = {
   dateOrders: Record<string, DateOrder>;
   keyColumn: string | null;
   keyStrategy: KeyStrategy;
+  /** Her own replacements, per column, keyed by the lower-case value. */
+  valueMaps?: Record<string, Record<string, string>>;
 };
+
+/** Spellings of one text value that differ only in capitals, and what they all become. */
+export type VariantGroup = { column: string; key: string; variants: string[]; auto: string; target: string };
+/** Where a result row came from: one source row, or one source row per column (-1 = blank). */
+export type RowSource = number | number[];
 
 export type Change = { column: string; before: string; after: string; count: number };
 export type Unparsed = { column: string; value: string; reason: string; count: number };
@@ -66,6 +78,8 @@ export type CleanResult = {
   warnings: string[];
   needsDateOrder: string[];
   dateFindings: Record<string, DateOrderFinding>;
+  variants: VariantGroup[];
+  rowSources: RowSource[];
   duplicates: {
     exactRemoved: number;
     keyColumn: string | null;
@@ -78,7 +92,11 @@ export type CleanResult = {
 };
 
 const LIST_CAP = 500;
-const BLANK_MARKERS = new Set(["n/a", "#n/a", "null", "-", "--"]);
+const BLANK_MARKERS = new Set([
+  "n/a", "#n/a", "n.a.", "null", "(null)", "nil", "nan", "-", "--", "---", "\u2013", "\u2014", "#null!",
+]);
+const own = (map: Record<string, string> | undefined, key: string) =>
+  map && Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined;
 
 /* ---------------------------------- numbers ---------------------------------- */
 
@@ -232,6 +250,14 @@ export function readDate(raw: string): DateRead {
   return null;
 }
 
+/** A whole number Excel uses for a date between 1954 and 2119, e.g. 46107 = 2026-03-26. */
+export function serialDate(raw: string): string | null {
+  if (!/^\d{5}$/.test(raw)) return null;
+  const n = Number(raw);
+  if (n < 20000 || n > 80000) return null;
+  return new Date(Date.UTC(1899, 11, 30) + n * 86_400_000).toISOString().slice(0, 10);
+}
+
 /** Looks for proof of day-first or month-first order in a whole column. */
 export function findDateOrder(values: string[]): DateOrderFinding {
   let numeric = 0;
@@ -293,7 +319,16 @@ export function idPattern(values: string[]): IdPattern | null {
     cases.set(c, (cases.get(c) ?? 0) + 1);
   }
   if (!sample || matched < 2 || matched / total < 0.6) return null;
-  const pattern = { sep: mode(seps), letterCase: mode(cases) as IdPattern["letterCase"] };
+  // On a tie, capitals and a separator win: "HG-1017" rather than "hg1017".
+  const top = (counts: Map<string, number>, prefer: string[]) => {
+    const best = Math.max(...counts.values());
+    const tied = [...counts].filter(([, c]) => c === best).map(([k]) => k);
+    return prefer.find((p) => tied.includes(p)) ?? tied[0] ?? "";
+  };
+  const pattern = {
+    sep: top(seps, ["-", "_", "/", ".", " ", ""]),
+    letterCase: top(cases, ["upper", "asis", "lower"]) as IdPattern["letterCase"],
+  };
   return { ...pattern, example: applyId(sample, pattern) };
 }
 
@@ -311,11 +346,27 @@ export function formatId(value: string, pattern: IdPattern): string | null {
 
 /* ---------------------------------- casing ---------------------------------- */
 
-const titleCase = (v: string) =>
-  v.toLowerCase().replace(/(^|[\s\-/(&])(\p{L})/gu, (_, lead: string, ch: string) => lead + ch.toUpperCase());
+const ACRONYMS = new Set(
+  "usa uk eu uae us un nyc usb led dvd hd uhd tv pc xl xxl xs pvc bbq diy ceo cfo cto vat gst llc plc gmbh id sku pdf api sql ac dc uv ai b2b b2c nhs nasa fbi ok".split(" "),
+);
+const TITLES = new Set(["ltd", "mr", "mrs", "ms", "dr", "st", "rd", "jr", "sr", "nr"]);
+const SMALL = new Set(["of", "and", "the", "in", "for", "on", "at", "to", "a", "an", "or"]);
 
-/** For values that differ only by capitals, the one spelling they should all share. */
-export function casingMap(values: string[]): Map<string, string> {
+/** Title case that leaves acronyms ("USA", "XL") and codes ("A4") in capitals. */
+export function smartTitle(value: string): string {
+  let index = 0;
+  return value.toLowerCase().replace(/[\p{L}\p{N}.'\u2019]+/gu, (word) => {
+    const first = index++ === 0;
+    const bare = word.replace(/\.$/, "");
+    if (/\d/.test(word) || ACRONYMS.has(bare) || /^(\p{L}\.)+\p{L}?$/u.test(word)) return word.toUpperCase();
+    if (TITLES.has(bare)) return word.charAt(0).toUpperCase() + word.slice(1);
+    if (bare.length <= 4 && !/[aeiouy]/.test(bare) && /^[a-z]+$/.test(bare)) return word.toUpperCase();
+    if (!first && SMALL.has(word)) return word;
+    return word.replace(/^\p{L}|(?<=^\p{L}['\u2019])\p{L}/gu, (ch) => ch.toUpperCase());
+  });
+}
+
+function variantsOf(values: string[]): Map<string, Map<string, number>> {
   const groups = new Map<string, Map<string, number>>();
   for (const v of values) {
     if (!v) continue;
@@ -324,13 +375,38 @@ export function casingMap(values: string[]): Map<string, string> {
     variants.set(v, (variants.get(v) ?? 0) + 1);
     groups.set(key, variants);
   }
+  return groups;
+}
+
+function pickCasing(key: string, variants: Map<string, number>): string {
+  const upper = [...variants.keys()].find((v) => v === v.toUpperCase());
+  // Codes such as "ab-12" keep their capitals rather than becoming "Ab-12".
+  if (upper && /\d/.test(key) && !/\s/.test(key)) return upper;
+  const titled = smartTitle(key);
+  // An acronym such as "USA" stays in capitals even when "Usa" also appears.
+  if (titled === key.toUpperCase()) return titled;
+  const mixed = new Map([...variants].filter(([v]) => v !== v.toUpperCase() && v !== v.toLowerCase()));
+  return mixed.size ? mode(mixed) : titled;
+}
+
+/** For values that differ only by capitals, the one spelling they should all share. */
+export function casingMap(values: string[]): Map<string, string> {
   const out = new Map<string, string>();
-  for (const [key, variants] of groups) {
-    if (variants.size < 2) continue;
-    const mixed = new Map([...variants].filter(([v]) => v !== v.toUpperCase() && v !== v.toLowerCase()));
-    out.set(key, mixed.size ? mode(mixed) : titleCase(key));
+  for (const [key, variants] of variantsOf(values)) {
+    if (variants.size >= 2) out.set(key, pickCasing(key, variants));
   }
   return out;
+}
+
+/* --------------------------------- booleans --------------------------------- */
+
+const TRUE_WORDS = new Set(["true", "yes", "y", "1", "on"]);
+const FALSE_WORDS = new Set(["false", "no", "n", "0", "off"]);
+const BOOL_NAME = /(^|_)(is|has|can|should)(_|[A-Z])|active|enabled|taxable|published|verified|subscribed|in.?stock|flag/i;
+
+export function readBoolean(raw: string): "true" | "false" | null {
+  const v = raw.trim().toLowerCase();
+  return TRUE_WORDS.has(v) ? "true" : FALSE_WORDS.has(v) ? "false" : null;
 }
 
 /* ------------------------------ type detection ------------------------------ */
@@ -338,6 +414,7 @@ export function casingMap(values: string[]): Map<string, string> {
 const TEXT_NAME = /(phone|tel|mobile|fax|zip|postal|postcode)/i;
 const ID_NAME = /(^|[^a-z])(sku|id|code|ref|reference|barcode|upc|ean)$/i;
 const MONEY_NAME = /(price|amount|cost|total|rrp|msrp|fee|tax|balance|revenue|spent)/i;
+const DATE_NAME = /(date|(^|[^a-z])(dob|day)$|birth|created|updated|added|_(at|on)$)/i;
 const CODE_VALUE = /^[A-Za-z]{1,6}[-_ ./]?\d{2,}$/;
 
 export function detectType(name: string, rawValues: string[]): ColumnType {
@@ -356,7 +433,11 @@ export function detectType(name: string, rawValues: string[]): ColumnType {
   const leadingZero = values.some((v) => /^0\d/.test(v));
 
   if (ID_NAME.test(name.trim())) return plainWhole && !leadingZero ? "integer" : "id";
-  if (values.filter((v) => readDate(v)).length / n >= 0.7) return "date";
+  const named = BOOL_NAME.test(name);
+  const yesNo = values.filter((v) => readBoolean(v)).length / n;
+  if (yesNo >= (named ? 0.6 : 0.9) && (named || values.some((v) => !/^[01]$/.test(v)))) return "boolean";
+  const datish = DATE_NAME.test(name);
+  if (values.filter((v) => readDate(v) || (datish && serialDate(v))).length / n >= 0.7) return "date";
   if (numeric / n >= 0.7) {
     if (leadingZero) return "text";
     const fractional = numbers.some((p) => p && (p.frac || p.currency));
@@ -383,6 +464,7 @@ export function fitsType(type: ColumnType, value: string): boolean {
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
     return !!m && iso(Number(m[1]), Number(m[2]), Number(m[3])) !== null;
   }
+  if (type === "boolean") return value === "true" || value === "false";
   return true;
 }
 
@@ -392,13 +474,15 @@ export function cleanTable(table: Table, cfg: CleanConfig): CleanResult {
   const { headers } = table;
   const { rules } = cfg;
   const counts: Record<RuleId, number> = {
-    whitespace: 0, blanks: 0, numbers: 0, dates: 0, ids: 0, casing: 0, exactDuplicates: 0, keyDuplicates: 0,
+    whitespace: 0, blanks: 0, numbers: 0, dates: 0, ids: 0, booleans: 0, casing: 0, mapped: 0,
+    exactDuplicates: 0, keyDuplicates: 0,
   };
   const changes = new Map<string, Change>();
   const unparsed = new Map<string, Unparsed>();
   const warnings: string[] = [];
   const needsDateOrder: string[] = [];
   const dateFindings: Record<string, DateOrderFinding> = {};
+  const variants: VariantGroup[] = [];
   let changedCells = 0;
   let unparsedCells = 0;
 
@@ -423,6 +507,18 @@ export function cleanTable(table: Table, cfg: CleanConfig): CleanResult {
 
     if (rules.whitespace) step("whitespace", (v) => v.replace(/\s+/g, " ").trim());
     if (rules.blanks) step("blanks", (v) => (BLANK_MARKERS.has(v.trim().toLowerCase()) ? "" : v));
+
+    const replacements = cfg.valueMaps?.[h];
+    if (type === "text") {
+      for (const [key, group] of variantsOf(col)) {
+        const chosen = own(replacements, key);
+        const unify = rules.casing && group.size >= 2;
+        if ((!unify && chosen === undefined) || variants.length >= 300) continue;
+        const auto = unify ? pickCasing(key, group) : ([...group.keys()][0] ?? key);
+        variants.push({ column: h, key, variants: [...group.keys()], auto, target: chosen ?? auto });
+      }
+    }
+    if (replacements) step("mapped", (v) => own(replacements, v.toLowerCase()) ?? v);
 
     if ((type === "integer" || type === "decimal") && rules.numbers) {
       const parsed = col.map((v) => (v.trim() ? parseNumber(v) : null));
@@ -475,6 +571,8 @@ export function cleanTable(table: Table, cfg: CleanConfig): CleanResult {
         }
         step("dates", (v) => {
           if (!v.trim()) return v;
+          const serial = serialDate(v);
+          if (serial) return serial;
           const d = readDate(v);
           if (!d) {
             flag(h, v, "not a recognised date");
@@ -514,6 +612,15 @@ export function cleanTable(table: Table, cfg: CleanConfig): CleanResult {
       }
     }
 
+    if (type === "boolean" && rules.booleans) {
+      step("booleans", (v) => {
+        if (!v.trim()) return v;
+        const b = readBoolean(v);
+        if (!b) flag(h, v, "not a yes/no value");
+        return b ?? v;
+      });
+    }
+
     if (type === "text" && rules.casing) {
       const map = casingMap(col);
       if (map.size) step("casing", (v) => map.get(v.toLowerCase()) ?? v);
@@ -537,18 +644,22 @@ export function cleanTable(table: Table, cfg: CleanConfig): CleanResult {
     return row;
   });
 
+  let rowSources: RowSource[] = rows.map((_, i) => i);
   if (rules.exactDuplicates) {
     const seen = new Set<string>();
     const kept: Row[] = [];
-    for (const row of rows) {
+    const keptSources: RowSource[] = [];
+    rows.forEach((row, i) => {
       const print = headers.map((h) => row[h] ?? "").join("\u0001");
       if (seen.has(print)) counts.exactDuplicates++;
       else {
         seen.add(print);
         kept.push(row);
+        keptSources.push(rowSources[i] ?? i);
       }
-    }
+    });
     rows = kept;
+    rowSources = keptSources;
   }
 
   const key = cfg.keyColumn && headers.includes(cfg.keyColumn) ? cfg.keyColumn : null;
@@ -572,6 +683,8 @@ export function cleanTable(table: Table, cfg: CleanConfig): CleanResult {
       else byKey.set(k, [row]);
     }
     const replace = new Map<Row, Row | null>();
+    const at = new Map<Row, RowSource>(rows.map((r, i) => [r, rowSources[i] ?? i]));
+    const picks = new Map<Row, number[]>();
     for (const [k, list] of byKey) {
       if (list.length < 2) continue;
       duplicates.groupCount++;
@@ -591,8 +704,15 @@ export function cleanTable(table: Table, cfg: CleanConfig): CleanResult {
       if (!first || !last) continue;
       if (cfg.keyStrategy === "merge") {
         const merged: Row = {};
-        for (const h of headers) merged[h] = list.map((r) => r[h] ?? "").find(Boolean) ?? "";
+        const from: number[] = [];
+        for (const h of headers) {
+          const donor = list.find((r) => r[h]);
+          merged[h] = donor?.[h] ?? "";
+          const origin = donor ? at.get(donor) : undefined;
+          from.push(typeof origin === "number" ? origin : -1);
+        }
         replace.set(first, merged);
+        picks.set(merged, from);
         list.slice(1).forEach((r) => replace.set(r, null));
       } else {
         const keep = cfg.keyStrategy === "first" ? first : last;
@@ -601,15 +721,21 @@ export function cleanTable(table: Table, cfg: CleanConfig): CleanResult {
     }
     if (replace.size) {
       const kept: Row[] = [];
-      for (const row of rows) {
-        if (!replace.has(row)) kept.push(row);
-        else {
-          const next = replace.get(row);
-          if (next) kept.push(next);
-          else counts.keyDuplicates++;
+      const keptSources: RowSource[] = [];
+      rows.forEach((row, i) => {
+        if (!replace.has(row)) {
+          kept.push(row);
+          keptSources.push(rowSources[i] ?? i);
+          return;
         }
-      }
+        const next = replace.get(row);
+        if (next) {
+          kept.push(next);
+          keptSources.push(picks.get(next) ?? rowSources[i] ?? i);
+        } else counts.keyDuplicates++;
+      });
       rows = kept;
+      rowSources = keptSources;
     }
     duplicates.rowsRemoved = counts.keyDuplicates;
   }
@@ -624,25 +750,45 @@ export function cleanTable(table: Table, cfg: CleanConfig): CleanResult {
     warnings,
     needsDateOrder,
     dateFindings,
+    variants,
+    rowSources,
     duplicates,
   };
 }
 
+/** Rebuilds a table from the row plan of a clean pass, taking the values from another table with the same rows. */
+export function applyRowSources(table: Table, sources: RowSource[]): Table {
+  const rows = sources.map((source) => {
+    if (typeof source === "number") return table.rows[source] ?? {};
+    const row: Row = {};
+    table.headers.forEach((h, c) => {
+      const from = source[c] ?? -1;
+      row[h] = from >= 0 ? (table.rows[from]?.[h] ?? "") : "";
+    });
+    return row;
+  });
+  return { headers: table.headers, rows };
+}
+
 /** Empties every value that does not fit its number or date column. Only ever run on request. */
-export function blankUnfit(table: Table, types: Record<string, ColumnType>): { table: Table; count: number } {
+export function blankUnfit(
+  table: Table,
+  types: Record<string, ColumnType>,
+  target: Table = table,
+): { table: Table; count: number } {
   let count = 0;
-  const rows = table.rows.map((row) => {
-    const out: Row = { ...row };
+  const rows = table.rows.map((row, i) => {
+    const out: Row = { ...(target.rows[i] ?? row) };
     for (const h of table.headers) {
       const type = types[h] ?? "text";
-      if ((type === "integer" || type === "decimal" || type === "date") && !fitsType(type, out[h] ?? "")) {
+      if (type !== "text" && type !== "id" && !fitsType(type, row[h] ?? "")) {
         out[h] = "";
         count++;
       }
     }
     return out;
   });
-  return { table: { headers: table.headers, rows }, count };
+  return { table: { headers: target.headers, rows }, count };
 }
 
 /* ------------------------------ column merging ------------------------------ */

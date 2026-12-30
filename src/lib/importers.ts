@@ -121,14 +121,19 @@ const DELIMITERS: [string, string][] = [
   ["|", "pipe-separated"],
 ];
 
-/** Tabs win when present (Excel / Sheets copy); otherwise the most frequent of , ; | on the header line. */
+/**
+ * Tabs win when present (Excel / Sheets copy); otherwise the most frequent of , ; |
+ * in the first lines (more than one line, because a title row may sit above the headers).
+ */
 export function detectDelimiter(text: string): string {
   const counts = new Map<string, number>();
   let quoted = false;
+  let lines = 0;
   for (const ch of text) {
     if (ch === '"') quoted = !quoted;
-    else if (!quoted && (ch === "\n" || ch === "\r")) break;
-    else if (!quoted) counts.set(ch, (counts.get(ch) ?? 0) + 1);
+    else if (!quoted && ch === "\n") {
+      if (++lines >= 10) break;
+    } else if (!quoted) counts.set(ch, (counts.get(ch) ?? 0) + 1);
   }
   if (counts.get("\t")) return "\t";
   let best = ",";
@@ -143,7 +148,7 @@ export function detectDelimiter(text: string): string {
   return best;
 }
 
-function splitRows(text: string, delimiter: string): string[][] {
+export function splitRows(text: string, delimiter: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let current = "";

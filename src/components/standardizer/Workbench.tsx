@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
   DEFAULT_RULES,
+  applyRowSources,
   blankUnfit,
   cleanTable,
   detectType,
@@ -18,10 +19,17 @@ import {
   type Table,
 } from "@/lib/cleaning";
 import { fixColumnNames, generateSql, toCsv, toSnakeCase, type Dialect } from "@/lib/sql-export";
+import type { BuildResult } from "@/lib/standardizer";
 import { CleanPanel } from "./CleanPanel";
 import { ColumnsPanel } from "./ColumnsPanel";
 import { ResultTable } from "./ResultTable";
 import { SqlPanel } from "./SqlPanel";
+import { StandardPanel } from "./StandardPanel";
+
+const NO_ROW_RULES: CleanRules = {
+  whitespace: false, blanks: false, numbers: false, dates: false, ids: false, booleans: false, casing: false,
+  exactDuplicates: false,
+};
 
 type Step = { table: Table; label: string };
 
@@ -41,12 +49,17 @@ function downloadText(text: string, filename: string, type: string) {
  * Everything that happens after "Build standardized table". All of it is React
  * state: it is gone when this component unmounts (export, purge or rebuild).
  */
-export function Workbench({ initial, onExported }: { initial: Table; onExported: () => void }) {
-  const [table, setTable] = useState(initial);
+export function Workbench({ initial, onExported }: { initial: BuildResult; onExported: () => void }) {
+  // `table` holds the values as imported. The strict standard is worked out from it
+  // on every render, so it can be undone, re-applied or adjusted at any time.
+  const [table, setTable] = useState<Table>({ headers: initial.headers, rows: initial.rows });
   const [history, setHistory] = useState<Step[]>([]);
+  const [standardOn, setStandardOn] = useState(true);
   const [typeOverrides, setTypeOverrides] = useState<Record<string, ColumnType>>({});
   const [dateOrders, setDateOrders] = useState<Record<string, DateOrder>>({});
+  const [valueMaps, setValueMaps] = useState<Record<string, Record<string, string>>>({});
   const [rules, setRules] = useState<CleanRules>(DEFAULT_RULES);
+  const [exact, setExact] = useState(true);
   const [keyChoice, setKeyChoice] = useState<string | null | undefined>(undefined);
   const [keyStrategy, setKeyStrategy] = useState<KeyStrategy>("report");
   const [applied, setApplied] = useState<CleanResult | null>(null);
@@ -69,9 +82,31 @@ export function Workbench({ initial, onExported }: { initial: Table; onExported:
       ? suggestKeyColumn(table.headers, types)
       : keyChoice;
 
+  const standard = useMemo(
+    () =>
+      cleanTable(table, {
+        rules: { ...rules, exactDuplicates: false },
+        types,
+        dateOrders,
+        valueMaps,
+        keyColumn: null,
+        keyStrategy: "report",
+      }),
+    [table, rules, types, dateOrders, valueMaps],
+  );
+  /** What is shown and exported. */
+  const view = standardOn ? standard.table : table;
+
   const preview = useMemo(
-    () => cleanTable(table, { rules, types, dateOrders, keyColumn, keyStrategy }),
-    [table, rules, types, dateOrders, keyColumn, keyStrategy],
+    () =>
+      cleanTable(view, {
+        rules: { ...NO_ROW_RULES, exactDuplicates: exact },
+        types,
+        dateOrders: {},
+        keyColumn,
+        keyStrategy,
+      }),
+    [view, exact, types, keyColumn, keyStrategy],
   );
 
   const commit = (next: Table, label: string) => {
@@ -100,6 +135,7 @@ export function Workbench({ initial, onExported }: { initial: Table; onExported:
     };
     setTypeOverrides(move);
     setDateOrders(move);
+    setValueMaps(move);
     setKeyChoice((prev) => (prev ? (pairs.find(([from]) => from === prev)?.[1] ?? prev) : prev));
   };
 
@@ -132,24 +168,38 @@ export function Workbench({ initial, onExported }: { initial: Table; onExported:
   };
 
   const applyClean = () => {
-    commit(preview.table, "clean data");
+    const removed = view.rows.length - preview.table.rows.length;
+    commit(applyRowSources(table, preview.rowSources), "clean data");
     setApplied(preview);
-    toast.success(
-      `Cleaned ${preview.changedCells} cell${preview.changedCells === 1 ? "" : "s"}, removed ${
-        table.rows.length - preview.table.rows.length
-      } row(s).`,
-    );
+    toast.success(`Removed ${removed} row${removed === 1 ? "" : "s"}.`);
   };
 
   const clearFlagged = () => {
-    const { table: next, count } = blankUnfit(table, types);
+    const { table: next, count } = blankUnfit(view, types, table);
     if (!count) return;
     commit(next, "blank flagged values");
     toast.success(`${count} flagged value${count === 1 ? "" : "s"} set to blank.`);
   };
 
+  const dropColumn = (column: string) => {
+    commit(
+      {
+        headers: table.headers.filter((h) => h !== column),
+        rows: table.rows.map(({ [column]: _drop, ...rest }) => rest),
+      },
+      `remove ${column}`,
+    );
+    toast.success(`Removed ${column}.`);
+  };
+
+  const setValue = (column: string, key: string, value: string | null) =>
+    setValueMaps((prev) => {
+      const { [key]: _drop, ...rest } = prev[column] ?? {};
+      return { ...prev, [column]: value === null ? rest : { ...rest, [key]: value } };
+    });
+
   const exportSheet = (format: "xlsx" | "csv") => {
-    const sheet = XLSX.utils.json_to_sheet(table.rows, { header: table.headers });
+    const sheet = XLSX.utils.json_to_sheet(view.rows, { header: view.headers });
     const book = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(book, sheet, "standardized");
     XLSX.writeFile(book, `standardized.${format}`, { bookType: format });
@@ -159,9 +209,9 @@ export function Workbench({ initial, onExported }: { initial: Table; onExported:
   const exportSql = (kind: "sql" | "csv" | "both", dialect: Dialect, tableName: string) => {
     const name = toSnakeCase(tableName) || "standardized_data";
     if (kind !== "csv") {
-      downloadText(generateSql(table, types, { dialect, tableName: name, keyColumn }), `${name}.sql`, "application/sql");
+      downloadText(generateSql(view, types, { dialect, tableName: name, keyColumn }), `${name}.sql`, "application/sql");
     }
-    if (kind !== "sql") downloadText(toCsv(table), `${name}_clean.csv`, "text/csv;charset=utf-8");
+    if (kind !== "sql") downloadText(toCsv(view), `${name}_clean.csv`, "text/csv;charset=utf-8");
     onExported();
   };
 
@@ -172,7 +222,8 @@ export function Workbench({ initial, onExported }: { initial: Table; onExported:
           <div className="min-w-0">
             <h2 className="font-display text-lg font-semibold">Standardized table</h2>
             <p className="label-mono">
-              display only · {table.rows.length} rows · {table.headers.length} columns
+              display only · {standardOn ? "strict standard applied" : "original values"} · {view.rows.length}{" "}
+              rows · {view.headers.length} columns
             </p>
           </div>
           <div className="flex flex-wrap gap-2 sm:ml-auto">
@@ -187,17 +238,21 @@ export function Workbench({ initial, onExported }: { initial: Table; onExported:
             </Button>
           </div>
         </div>
-        <ResultTable headers={table.headers} rows={table.rows} />
+        <ResultTable headers={view.headers} rows={view.rows} />
         <p className="mt-3 text-xs text-muted-foreground">
           Exporting downloads the file and immediately clears every loaded table from this page.
         </p>
       </section>
 
-      <ColumnsPanel table={table} onMerge={merge} />
-
-      <CleanPanel
+      <StandardPanel
+        on={standardOn}
+        onToggle={(on) => {
+          setStandardOn(on);
+          toast.success(on ? "Strict standard re-applied." : "Standardization undone. Original values shown.");
+        }}
         headers={table.headers}
-        rowCount={table.rows.length}
+        build={initial}
+        onDropOther={dropColumn}
         types={types}
         detected={detected}
         onType={(column, type) =>
@@ -210,6 +265,18 @@ export function Workbench({ initial, onExported }: { initial: Table; onExported:
         onRules={setRules}
         dateOrders={dateOrders}
         onDateOrder={(column, order) => setDateOrders((prev) => ({ ...prev, [column]: order }))}
+        valueMaps={valueMaps}
+        onValue={setValue}
+        report={standard}
+      />
+
+      <ColumnsPanel table={table} onMerge={merge} />
+
+      <CleanPanel
+        headers={table.headers}
+        rowCount={view.rows.length}
+        exact={exact}
+        onExact={setExact}
         keyColumn={keyColumn}
         onKeyColumn={setKeyChoice}
         keyStrategy={keyStrategy}
@@ -217,12 +284,16 @@ export function Workbench({ initial, onExported }: { initial: Table; onExported:
         preview={preview}
         applied={applied}
         onApply={applyClean}
+        flagged={standardOn ? standard.unparsed : []}
+        flaggedCells={standardOn ? standard.unparsedCells : 0}
+        onResolve={(column, value, replacement) => setValue(column, value.toLowerCase(), replacement)}
+        onBlankAll={clearFlagged}
         onUndo={undo}
         canUndo={history.length > 0}
       />
 
       <SqlPanel
-        table={table}
+        table={view}
         types={types}
         keyColumn={keyColumn}
         onFixNames={fixNames}

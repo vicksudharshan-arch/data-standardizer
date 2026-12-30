@@ -19,6 +19,7 @@ import {
   type Table,
 } from "../lib/cleaning";
 import { parseJsonText } from "../lib/importers";
+import { threeSheetWorkbook } from "./fixtures/workbook";
 import { readSpreadsheetFile } from "../lib/spreadsheet";
 import { checkReadiness, generateSql } from "../lib/sql-export";
 import {
@@ -154,6 +155,84 @@ describe("xlsx with two sheets", () => {
         "select typeof(price), typeof(postal_code), typeof(in_stock) from t where sku = 'HG-1017';",
       ]),
     ).toEqual(["6|1295.75|3|2026-03-26", "10001|O'Reilly's tray, large", "real|text|integer"]);
+  });
+});
+
+describe("three-sheet product workbook", () => {
+  const datasets = readSpreadsheetFile(threeSheetWorkbook(), "products.xlsx");
+  const { built, types, table, standard } = run(datasets);
+  const sources = (name: string) => built.renames.filter((r) => r.column === name).map((r) => r.source);
+
+  it("reads all three sheets", () => {
+    expect(datasets.map((d) => `${d.label}: ${d.rows.length}`)).toEqual([
+      "products.xlsx · Warehouse: 5", "products.xlsx · Shop: 4", "products.xlsx · Legacy: 3",
+    ]);
+  });
+
+  it("PRODUCT_ID and Product Description merge into sku and product_name with the other sheets' wording", () => {
+    expect(sources("sku")).toEqual(["PRODUCT_ID", "Variant SKU", "id"]);
+    expect(sources("product_name")).toEqual(["Product Description", "Item Name", "Title"]);
+    expect(sources("category")).toEqual(["Dept", "Category Name", "Product Type"]);
+    expect(sources("price")).toEqual(["RRP", "Variant Price", "Unit Cost"]);
+    expect(sources("created_at")).toEqual(["Date Added", "Created", "added_on"]);
+    expect(built.headers).toEqual(["sku", "product_name", "category", "price", "created_at", "supplier", "brand"]);
+    expect(built.headers).not.toContain("product_id");
+    expect(built.headers).not.toContain("product_description");
+    expect(built.conflictTotal).toBe(0);
+    expect(table.rows).toHaveLength(12);
+  });
+
+  it("applies the strict standard to every sheet's values", () => {
+    expect(types).toMatchObject({ sku: "id", product_name: "text", category: "text", price: "decimal", created_at: "date" });
+    expect(column(table, "sku")).toEqual([
+      "HG-1017", "HG-1018", "HG-1019", "HG-1020", "HG-1017", "HG-1021", "HG-1022", "HG-1019", "HG-1023",
+      "HG-1024", "HG-1025", "HG-1026",
+    ]);
+    expect(column(table, "category")).toEqual([
+      "Kitchen", "Kitchen", "Kitchen", "Office", "Kitchen", "Home", "Home", "Kitchen", "Office", "Outdoor", "Home", "",
+    ]);
+    expect(column(table, "price")).toEqual([
+      "14.00", "9.50", "1200.00", "", "14.00", "32.50", "7.25", "1250.00", "", "18.00", "45.00", "12.50",
+    ]);
+    expect(column(table, "created_at")).toEqual([
+      "2026-03-26", "2026-04-03", "2026-04-15", "2026-05-02", "2026-03-26", "2026-05-29", "2026-06-01",
+      "2026-04-15", "2026-06-03", "2026-06-10", "2026-06-10", "2026-06-12",
+    ]);
+    expect(column(table, "supplier").slice(0, 6)).toEqual([
+      "Maple & Co", "Maple & Co", "Fieldnote Goods", "Brightside", "Maple & Co", "Brightside",
+    ]);
+    expect(table.rows[1]?.["product_name"]).toBe("Ceramic Mug");
+    expect(standard.needsDateOrder).toEqual([]);
+    expect(standard.unparsedCells).toBe(0);
+  });
+
+  it("Clean data finds the repeated products, and the SQL runs in SQLite", () => {
+    const key = suggestKeyColumn(table.headers, types);
+    expect(key).toBe("sku");
+    expect(checkReadiness(table, types, key).find((c) => c.id === "key")?.pass).toBe(false);
+    const clean = cleanTable(table, {
+      rules: { ...DEFAULT_RULES, exactDuplicates: true },
+      types, dateOrders: {}, keyColumn: key, keyStrategy: "merge",
+    });
+    expect(clean.counts).toMatchObject({ exactDuplicates: 1, keyDuplicates: 1 });
+    expect(clean.duplicates.groups[0]?.conflicts).toEqual([
+      { column: "product_name", values: ["Linen Apron", "Linen Apron XL"] },
+      { column: "price", values: ["1200.00", "1250.00"] },
+    ]);
+    expect(checkReadiness(clean.table, types, key).filter((c) => !c.pass)).toEqual([]);
+    // The page keeps these rows and works the standard out again: nothing may change,
+    // even though the only row that showed the day/month order (15/04/2026) is gone.
+    const again = run([{ id: "kept", origin: "spreadsheet", label: "kept", ...clean.table }]);
+    expect(again.table).toEqual(clean.table);
+    expect(again.types).toEqual(types);
+    expect(again.standard.needsDateOrder).toEqual([]);
+    expect(
+      sqlite(clean.table, types, key, [
+        "select count(*), count(distinct sku), count(price), round(sum(price), 2), min(created_at), max(created_at) from t;",
+        "select product_name, price, category is null, brand from t where sku = 'HG-1026';",
+        "select product_name, price from t where sku = 'HG-1019';",
+      ]),
+    ).toEqual(["10|10|8|1338.75|2026-03-26|2026-06-12", "O'Reilly's tote, large|12.5|1|O'Reilly & Sons", "Linen Apron|1200.0"]);
   });
 });
 

@@ -169,7 +169,10 @@ export function Workbench({ initial, onExported }: { initial: BuildResult; onExp
 
   const applyClean = () => {
     const removed = view.rows.length - preview.table.rows.length;
-    commit(applyRowSources(table, preview.rowSources), "clean data");
+    // With the standard on, keep exactly the rows that were previewed. Re-working the
+    // standard from the original values after rows are gone could read them differently
+    // (a date column can lose the one row that showed its day/month order).
+    commit(standardOn ? preview.table : applyRowSources(table, preview.rowSources), "clean data");
     setApplied(preview);
     toast.success(`Removed ${removed} row${removed === 1 ? "" : "s"}.`);
   };

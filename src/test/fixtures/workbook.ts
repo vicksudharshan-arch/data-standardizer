@@ -32,3 +32,24 @@ export function threeSheetWorkbook(): ArrayBuffer {
   XLSX.utils.book_append_sheet(book, legacy, "Legacy");
   return XLSX.write(book, { type: "array", bookType: "xlsx" }) as ArrayBuffer;
 }
+
+// The two-sheet export from a real bug report: the second sheet says PRODUCT_ID and
+// Product Description where the first says item_code and Item Name.
+export function shopSupplierWorkbook(): ArrayBuffer {
+  const shop = XLSX.utils.aoa_to_sheet([
+    ["Item Name", "item_code", "Dept", "Unit Cost/Price", "Stock On Hand", "Supplier Name", "Date Added"],
+    ["Maple Chopping Board", "hg1017", "KITCHEN", "$14.00", 12, "MAPLE & CO", "2026-03-26"],
+    ["Ceramic Mug", "hg1018", "Kitchen", "9.50", 40, "Maple & Co", "03/04/2026"],
+    ["Desk Lamp", "HG-1020", "OFFICE", "USD 32.00", 0, "Brightside", "2 May 2026"],
+  ]);
+  const supplier = XLSX.utils.aoa_to_sheet([
+    ["PRODUCT_ID", "Product Description", "Category Name", "RRP", "QTY", "Vendor", "Created At"],
+    ["HG-1021", "Soy Candle", "home", 32.5, 18, "brightside", "2026-05-29"],
+    ["hg1022", "Brass Hook", "Home", "7.25", 250, "Fieldnote Goods", "13/06/2026"],
+    ["HG1023", "Notebook Set", "office", "N/A", 6, "Fieldnote Goods", "June 3, 2026"],
+  ]);
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, shop, "Shop Export");
+  XLSX.utils.book_append_sheet(book, supplier, "Supplier List");
+  return XLSX.write(book, { type: "array", bookType: "xlsx" }) as ArrayBuffer;
+}

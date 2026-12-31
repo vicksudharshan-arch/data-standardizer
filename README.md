@@ -40,6 +40,4 @@ Takes one or more sources and produces a single standardized table, with:
 ## Current status
 
 - **Working:** multi-sheet Excel, CSV, TSV and JSON import; SQL file import; presets; templates and sample data; CSV and `.sql` export; duplicate handling; Purge session.
-- **Known open issue:** in one real export, a second sheet with `PRODUCT_ID` and `Product Description` did not merge into `sku` and `product_name`, and the output kept separate `id` and `product_description` columns. A fix and a regression test have been requested. Until that's confirmed, check `sku` and `product_name` after standardizing.
-- **Testing:** built-in test runs on made-up files passed in the latest round. The tests haven't been run on real company exports.
-- **Name:** renamed from Schema Forge. The rename may still be rolling out.
+
